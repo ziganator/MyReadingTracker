@@ -1659,6 +1659,12 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     background: rgba(255,122,0,0.16);
     color: #a84600;
   }
+  .quick-check-author-status.status-read { background:rgba(34,139,86,.14); color:#17663d; }
+  .quick-check-author-status.status-tbr { background:rgba(65,105,225,.14); color:#2448b8; }
+  .quick-check-author-status.status-wishlist { background:rgba(255,122,0,.18); color:#c95700; }
+  .quick-check-author-status.status-currently-reading { background:rgba(127,73,180,.15); color:#67349a; }
+  .quick-check-author-status.status-dnf { background:rgba(190,46,58,.14); color:#a32332; }
+  .quick-check-author-status.status-paused { background:rgba(197,121,0,.16); color:#8c5200; }
   .library-minimal-title {
     display: -webkit-box;
     margin-top: 0.15rem;
@@ -6364,7 +6370,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.02.3';
+const SITE_VERSION = '2026.12.02.4';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const GENRE_COLOR_STORAGE_KEY = 'reading-tracker-genre-colors';
 const RATING_SCALE_STORAGE_KEY = 'reading-tracker-rating-scale';
@@ -9671,8 +9677,8 @@ function privateQuickCheckAuthorRating(books) {
 function privateQuickCheckAuthorBookStatus(book) {
   const status=libraryBookStatus(book);
   const label=status==='Wishlist'?'Wishlist':status||'Unknown';
-  const style=status==='Wishlist'?' wish':status==='Paused'?' paused':'';
-  return `<span class="library-status-pill${style}">${esc(label)}</span>`;
+  const className=String(status||'unknown').toLowerCase().replace(/[^a-z0-9]+/g,'-');
+  return `<span class="library-status-pill quick-check-author-status status-${esc(className)}">${esc(label)}</span>`;
 }
 
 function privateQuickCheckTextMatches(value, query) {
