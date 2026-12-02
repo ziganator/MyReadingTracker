@@ -6364,7 +6364,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.02.2';
+const SITE_VERSION = '2026.12.02.3';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const GENRE_COLOR_STORAGE_KEY = 'reading-tracker-genre-colors';
 const RATING_SCALE_STORAGE_KEY = 'reading-tracker-rating-scale';
@@ -9668,6 +9668,13 @@ function privateQuickCheckAuthorRating(books) {
   return ratingDisplay(average.toFixed(1));
 }
 
+function privateQuickCheckAuthorBookStatus(book) {
+  const status=libraryBookStatus(book);
+  const label=status==='Wishlist'?'Wishlist':status||'Unknown';
+  const style=status==='Wishlist'?' wish':status==='Paused'?' paused':'';
+  return `<span class="library-status-pill${style}">${esc(label)}</span>`;
+}
+
 function privateQuickCheckTextMatches(value, query) {
   const normalizeWords=text=>String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().match(/[a-z0-9]+/g)||[];
   const haystack=normalizeWords(value);
@@ -9790,7 +9797,10 @@ function updatePrivateQuickCheckResults() {
     return;
   }
   results.innerHTML=matches.length
-    ? matches.slice(0,12).map(({author,books:authorTitles})=>`<article class="quick-check-result"><div class="quick-check-result-heading"><strong>${esc(author)}</strong>${privateQuickCheckAuthorRating(authorTitles)}</div></article>`).join('')+(matches.length>12?`<p class="quick-check-empty">Showing 12 of ${matches.length} matches. Refine your search to narrow the results.</p>`:'')
+    ? matches.slice(0,12).map(({author,books:authorTitles})=>{
+      const sortedTitles=[...authorTitles].sort((a,b)=>String(a.title||'').localeCompare(String(b.title||''),undefined,{sensitivity:'base'}));
+      return `<article class="quick-check-result"><div class="quick-check-result-heading"><strong>${esc(author)}</strong>${privateQuickCheckAuthorRating(authorTitles)}</div><div class="quick-check-series-books">${sortedTitles.map(book=>`<div class="quick-check-series-book"><span>${esc(book.title||'Untitled')}</span><div class="quick-check-book-value">${privateQuickCheckAuthorBookStatus(book)}</div></div>`).join('')}</div></article>`;
+    }).join('')+(matches.length>12?`<p class="quick-check-empty">Showing 12 of ${matches.length} matches. Refine your search to narrow the results.</p>`:'')
     : '<article class="quick-check-result"><p class="quick-check-answer">He doesn’t know this author.</p></article>';
 }
 
