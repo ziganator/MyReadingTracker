@@ -6364,7 +6364,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.02.1';
+const SITE_VERSION = '2026.12.02.2';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const GENRE_COLOR_STORAGE_KEY = 'reading-tracker-genre-colors';
 const RATING_SCALE_STORAGE_KEY = 'reading-tracker-rating-scale';
@@ -9626,7 +9626,7 @@ function buildPrivateQuickCheckPage() {
     <fieldset class="quick-check-questions" aria-label="Choose a question">
       <div class="quick-check-question-column" aria-label="Tracker questions">
         <label title="Is This Book in the Tracker?"><input aria-label="Is This Book in the Tracker?" type="radio" name="private-quick-check-question" value="book" ${quickCheckQuestion==='book'?'checked':''} onchange="setPrivateQuickCheckQuestion(this.value)"><span>Is This Book in the Tracker?</span></label>
-        <label title="Does He Like This Author?"><input aria-label="Does He Like This Author?" type="radio" name="private-quick-check-question" value="author" ${quickCheckQuestion==='author'?'checked':''} onchange="setPrivateQuickCheckQuestion(this.value)"><span>Does He Like This Author?</span></label>
+        <label title="Does He Know or Like This Author?"><input aria-label="Does He Know or Like This Author?" type="radio" name="private-quick-check-question" value="author" ${quickCheckQuestion==='author'?'checked':''} onchange="setPrivateQuickCheckQuestion(this.value)"><span>Does He Know or Like This Author?</span></label>
         <label title="Does He Have This Series?"><input aria-label="Does He Have This Series?" type="radio" name="private-quick-check-question" value="series" ${quickCheckQuestion==='series'?'checked':''} onchange="setPrivateQuickCheckQuestion(this.value)"><span>Does He Have This Series?</span></label>
       </div>
       <div class="quick-check-question-column" aria-label="Rating questions">
