@@ -6370,7 +6370,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.02.4';
+const SITE_VERSION = '2026.12.07.1';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const GENRE_COLOR_STORAGE_KEY = 'reading-tracker-genre-colors';
 const RATING_SCALE_STORAGE_KEY = 'reading-tracker-rating-scale';
@@ -12411,6 +12411,7 @@ function databaseBookToLocal(book) {
     (sessionMonthRead ? Number(String(sessionMonthRead).slice(0, 4)) : null);
   return {
     database_id: book.id,
+    created_at: book.created_at || book.inserted_at || null,
     title: book.title || '',
     author_full: author,
     author_short: author,
@@ -15305,6 +15306,7 @@ const BOOKS_SORT_OPTIONS = [
   ['genre:asc','Genre: A-Z'], ['genre:desc','Genre: Z-A'],
   ['year_pub:desc','Publication: Newest'], ['year_pub:asc','Publication: Oldest'],
   ['year_read:desc','Read: Newest'], ['year_read:asc','Read: Oldest'],
+  ['created_at:desc','Recently Added'],
   ['rating:desc','Rating: Highest'], ['rating:asc','Rating: Lowest']
 ];
 
@@ -15700,6 +15702,11 @@ function compareBooksByLevel(a, b, field, sortDirection) {
     comparison = bookReadTimestamp(a) - bookReadTimestamp(b);
   } else if (field === 'rating') {
     comparison = (Number.parseFloat(a.rating) || -1) - (Number.parseFloat(b.rating) || -1);
+  } else if (field === 'created_at') {
+    const aAdded = Date.parse(a.created_at || '') || 0;
+    const bAdded = Date.parse(b.created_at || '') || 0;
+    if (Boolean(aAdded) !== Boolean(bAdded)) return aAdded ? -1 : 1;
+    comparison = aAdded - bAdded;
   }
   return comparison * direction;
 }
@@ -15816,6 +15823,7 @@ function sortLevelLabel(level) {
     'genre:asc':'Genre A-Z', 'genre:desc':'Genre Z-A',
     'year_pub:desc':'Publication newest', 'year_pub:asc':'Publication oldest',
     'year_read:desc':'Read newest', 'year_read:asc':'Read oldest',
+    'created_at:desc':'Recently added',
     'rating:desc':'Rating highest', 'rating:asc':'Rating lowest'
   };
   return labels[`${level.field}:${level.direction}`] || level.field;
