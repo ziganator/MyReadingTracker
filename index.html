@@ -313,6 +313,15 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
   }
   .account-settings-toolbar h2 { margin: 0; }
   .account-settings-toolbar .account-actions { margin: 0; }
+  .tutorial-modal { max-width:900px; }
+  .tutorial-modal .modal-body { display:grid; gap:1rem; padding:1rem; }
+  .tutorial-intro { margin:0; color:var(--muted); }
+  .tutorial-card { display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,.75fr); gap:1rem; align-items:center; padding:1rem; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,.72); }
+  .tutorial-card h4 { margin:0 0 .35rem; color:var(--deep); font:700 1.12rem 'Playfair Display',serif; }
+  .tutorial-card p { margin:.25rem 0; color:var(--muted); line-height:1.45; }
+  .tutorial-visual { display:grid; place-items:center; min-height:132px; padding:.5rem; border:1px solid rgba(65,105,225,.14); border-radius:8px; background:linear-gradient(145deg,#f6f8ff,#e8edff); }
+  .tutorial-visual svg { display:block; width:100%; max-width:290px; height:auto; }
+  @media(max-width:620px) { .tutorial-card { grid-template-columns:1fr; } .tutorial-visual { min-height:105px; } }
   .admin-user-list-modal { max-width:900px; width:min(94%,900px); }
   .admin-user-list-modal .modal-header { grid-template-columns:minmax(0,1fr) 44px; align-items:center; }
   .admin-user-list-modal .modal-header h3 { margin:0; color:#f7f8ff; }
@@ -6149,6 +6158,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
       <div class="account-settings-toolbar">
         <h2>Settings</h2>
         <div class="account-actions">
+          <button class="account-secondary" type="button" onclick="openSiteTutorial()">Tutorial</button>
           <button class="account-secondary" id="admin-users-button" type="button" onclick="openAdminUserList()" style="display:none">View Users</button>
           <button class="account-primary" type="button" onclick="saveAccountProfile()">Save Account</button>
           <button class="account-secondary" type="button" onclick="hideAccountPanel()">Close</button>
@@ -6370,7 +6380,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.07.1';
+const SITE_VERSION = '2026.12.13.1';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const GENRE_COLOR_STORAGE_KEY = 'reading-tracker-genre-colors';
 const RATING_SCALE_STORAGE_KEY = 'reading-tracker-rating-scale';
@@ -7044,6 +7054,28 @@ function openAccountPanel() {
   renderGenreColorSettings();
   renderSocialProfileSettings();
   setAccountStatus('');
+}
+
+function openSiteTutorial() {
+  const illustrations = {
+    library: `<svg viewBox="0 0 320 150" role="img" aria-label="Illustration of the Library with collection, filter, and sort controls"><rect x="8" y="8" width="304" height="134" rx="10" fill="#fff" stroke="#cbd5f5"/><rect x="8" y="8" width="304" height="30" rx="10" fill="#1b3f91"/><text x="22" y="28" fill="#fff" font-size="13" font-weight="700">My Library</text><rect x="20" y="48" width="84" height="23" rx="5" fill="#e8edff"/><text x="30" y="63" fill="#2448b8" font-size="9">Collections ▾</text><rect x="112" y="48" width="83" height="23" rx="5" fill="#e8edff"/><text x="124" y="63" fill="#2448b8" font-size="9">Filter ▾</text><rect x="203" y="48" width="96" height="23" rx="5" fill="#e8edff"/><text x="216" y="63" fill="#2448b8" font-size="9">Sort ▾</text><g fill="#f7f8ff" stroke="#d8def3"><rect x="20" y="82" width="86" height="48" rx="5"/><rect x="117" y="82" width="86" height="48" rx="5"/><rect x="214" y="82" width="85" height="48" rx="5"/></g><g fill="#4169e1"><rect x="27" y="90" width="23" height="32" rx="2"/><rect x="124" y="90" width="23" height="32" rx="2"/><rect x="221" y="90" width="23" height="32" rx="2"/></g><g fill="#17213d"><rect x="55" y="93" width="42" height="4" rx="2"/><rect x="55" y="102" width="34" height="3" rx="2"/><rect x="152" y="93" width="42" height="4" rx="2"/><rect x="152" y="102" width="34" height="3" rx="2"/><rect x="249" y="93" width="42" height="4" rx="2"/><rect x="249" y="102" width="34" height="3" rx="2"/></g></svg>`,
+    add: `<svg viewBox="0 0 320 150" role="img" aria-label="Illustration of the Add a Book dialog and ways to add a title"><rect x="28" y="8" width="264" height="134" rx="10" fill="#fff" stroke="#cbd5f5"/><path d="M38 8h244a10 10 0 0 1 10 10v22H28V18A10 10 0 0 1 38 8" fill="#1b3f91"/><text x="44" y="31" fill="#fff" font-size="13" font-weight="700">Add a Book</text><g font-size="8" font-weight="700" text-anchor="middle"><rect x="42" y="52" width="72" height="23" rx="4" fill="#e8edff"/><text x="78" y="67" fill="#2448b8">Search</text><rect x="120" y="52" width="72" height="23" rx="4" fill="#2448b8"/><text x="156" y="67" fill="#fff">Scan ISBN</text><rect x="198" y="52" width="72" height="23" rx="4" fill="#e8edff"/><text x="234" y="67" fill="#2448b8">Quick Add</text></g><rect x="43" y="86" width="226" height="22" rx="4" fill="#f7f8ff" stroke="#d8def3"/><rect x="43" y="116" width="226" height="17" rx="4" fill="#4169e1"/><text x="156" y="128" text-anchor="middle" fill="#fff" font-size="8" font-weight="700">Search And Review Book Details</text></svg>`,
+    detail: `<svg viewBox="0 0 320 150" role="img" aria-label="Illustration of book details with reading status and dates"><rect x="8" y="8" width="304" height="134" rx="10" fill="#fff" stroke="#cbd5f5"/><text x="23" y="32" fill="#17213d" font-size="15" font-weight="700">Book Details</text><rect x="22" y="43" width="62" height="83" rx="4" fill="#4169e1"/><path d="M31 56h44M31 63h37M31 70h42" stroke="#fff" stroke-width="3" opacity=".8"/><text x="98" y="57" fill="#17213d" font-size="10" font-weight="700">Reading Status</text><rect x="98" y="64" width="197" height="23" rx="5" fill="#e8edff"/><text x="108" y="79" fill="#2448b8" font-size="10">Currently Reading ▾</text><text x="98" y="104" fill="#17213d" font-size="9">Started</text><rect x="98" y="109" width="88" height="18" rx="4" fill="#f7f8ff" stroke="#d8def3"/><text x="201" y="104" fill="#17213d" font-size="9">Page</text><rect x="201" y="109" width="94" height="18" rx="4" fill="#f7f8ff" stroke="#d8def3"/></svg>`,
+    log: `<svg viewBox="0 0 320 150" role="img" aria-label="Illustration of a reading log and yearly goal progress"><rect x="8" y="8" width="304" height="134" rx="10" fill="#fff" stroke="#cbd5f5"/><text x="24" y="31" fill="#17213d" font-size="14" font-weight="700">Reading Log</text><rect x="23" y="43" width="274" height="29" rx="6" fill="#e8edff"/><text x="35" y="61" fill="#2448b8" font-size="10" font-weight="700">2026 Reading Goal</text><rect x="181" y="53" width="102" height="9" rx="5" fill="#fff"/><rect x="181" y="53" width="68" height="9" rx="5" fill="#4169e1"/><g><rect x="23" y="82" width="274" height="18" rx="4" fill="#f7f8ff"/><rect x="23" y="106" width="274" height="18" rx="4" fill="#f7f8ff"/><circle cx="35" cy="91" r="5" fill="#ff7a00"/><circle cx="35" cy="115" r="5" fill="#4169e1"/><text x="48" y="95" fill="#17213d" font-size="9">Finished Book · Rating</text><text x="48" y="119" fill="#17213d" font-size="9">Reading Session · Pages</text></g></svg>`
+  };
+  const sections=[
+    ['1','Start In Your Library','The Library is your home for browsing. Choose a collection, filter by genre or reading year, and sort the results. Tap any book to open its details.',illustrations.library],
+    ['2','Add Books','Choose Search Title / Author to find a title or enter an ISBN. Scan ISBN uses your camera; Quick Add is for a fast title-and-author entry. Review the details and status before saving.',illustrations.add],
+    ['3','Track Your Reading','Open a book’s details to update its status, dates, page progress, rating, and notes. Use reading sessions for rereads and to keep a history of your progress.',illustrations.detail],
+    ['4','Use Your Reading Log','The Reading Log brings completed books and sessions together. Reading Goals lets you set yearly targets, create challenges, and review earned badges.',illustrations.log],
+    ['5','Explore The Other Pages','Statistics Lab summarizes your reading, Series organizes books by series, and Social lets you share and connect. Settings includes personal display options and account controls.',illustrations.library]
+  ];
+  document.getElementById('modal-series-name').textContent='Site Tutorial';
+  document.getElementById('modal-series-sub').textContent='A visual guide to the main parts of My Reading Tracker';
+  document.getElementById('modal-series-body').innerHTML=`<p class="tutorial-intro">You can return to this tutorial any time from Settings.</p>${sections.map(([number,title,copy,image])=>`<section class="tutorial-card"><div><h4>${number}. ${title}</h4><p>${copy}</p></div><div class="tutorial-visual">${image}</div></section>`).join('')}<div class="account-actions"><button class="account-primary" type="button" onclick="closeTrackedModal()">Done</button></div>`;
+  hideAccountPanel();
+  openModal(null,'site-tutorial');
+  document.querySelector('#series-modal .modal-box')?.classList.add('tutorial-modal');
 }
 
 async function openAdminUserList() {
