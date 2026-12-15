@@ -358,6 +358,13 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     font-size: 0.86rem;
     margin: 0.2rem 0 0.55rem;
   }
+  .account-settings-section .library-backup-date {
+    border-radius: 6px;
+    background: rgba(232,237,255,0.72);
+    color: var(--deep);
+    line-height: 1.5;
+    padding: 0.55rem 0.7rem;
+  }
   .account-field-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6267,6 +6274,16 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             <button class="account-secondary" type="button" onclick="openMissingPageCountReport()">Missing Page Report</button>
           </div>
         </section>
+        <section class="account-settings-section library-backup-section">
+          <strong>Library Backup</strong>
+          <p>Save a dated copy of your library to this device, then use it to restore library records to this same account. Backups are private JSON files.</p>
+          <p id="library-cloud-timestamp" class="library-backup-date" aria-live="polite"></p>
+          <input id="library-backup-file" type="file" accept=".json,application/json" hidden onchange="importLibraryBackup(this.files?.[0])">
+          <div class="account-actions" style="margin-top:0">
+            <button class="account-primary" type="button" onclick="exportLibraryBackup()">Download Library Backup</button>
+            <button class="account-secondary" type="button" onclick="document.getElementById('library-backup-file')?.click()">Restore From Backup</button>
+          </div>
+        </section>
         <section class="account-settings-section import-box">
           <strong>Move the original Google Sheet library</strong>
           <p id="import-library-description">This can import your old Google Sheet into Supabase. Normal app loading now uses Supabase.</p>
@@ -6383,8 +6400,16 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.1';
+const SITE_VERSION = '2026.12.15.2';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
+const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
+const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
+const LIBRARY_CLOUD_UPDATED_AT_KEY = 'reading-tracker-cloud-library-updated-at';
+const LIBRARY_OFFLINE_BACKUP_AT_KEY = 'reading-tracker-offline-library-backup-at';
+const LIBRARY_BACKUP_TABLES = [
+  'authors','series','collections','books','editions','reading_sessions',
+  'short_stories','book_collections','reading_challenges','reading_challenge_wins','user_settings'
+];
 const GENRE_COLOR_STORAGE_KEY = 'reading-tracker-genre-colors';
 const RATING_SCALE_STORAGE_KEY = 'reading-tracker-rating-scale';
 const MINIMALIST_MODE_STORAGE_KEY = 'reading-tracker-minimalist-mode';
@@ -7056,6 +7081,7 @@ function openAccountPanel() {
   renderMinimalistModeSetting();
   renderGenreColorSettings();
   renderSocialProfileSettings();
+  renderLibraryBackupTimestamps();
   setAccountStatus('');
 }
 
@@ -7649,6 +7675,201 @@ async function supabaseTableRequest(table, {method='GET', query='', body=null, p
   const result = text ? JSON.parse(text) : null;
   if (!response.ok) throw new Error(result?.message || result?.hint || `Import failed in ${table}.`);
   return result;
+}
+
+let pendingLibraryBackupRestore = null;
+
+function formatLibraryCopyDate(value) {
+  const date = value ? new Date(value) : null;
+  if (!date || !Number.isFinite(date.getTime())) return 'Not recorded';
+  return date.toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
+}
+
+function renderLibraryBackupTimestamps() {
+  const label = document.getElementById('library-cloud-timestamp');
+  if (!label) return;
+  let cloudAt = '';
+  let offlineAt = '';
+  try {
+    cloudAt = localStorage.getItem(LIBRARY_CLOUD_UPDATED_AT_KEY) || localStorage.getItem(LIBRARY_CLOUD_LOADED_AT_KEY) || '';
+    offlineAt = localStorage.getItem(LIBRARY_OFFLINE_BACKUP_AT_KEY) || '';
+  } catch (_) {}
+  const cloudLabel = (() => {
+    try { return localStorage.getItem(LIBRARY_CLOUD_UPDATED_AT_KEY) ? 'Cloud library last changed' : 'Cloud library last loaded on this device'; }
+    catch (_) { return 'Cloud library last loaded on this device'; }
+  })();
+  label.textContent = `${cloudLabel}: ${formatLibraryCopyDate(cloudAt)}. Offline backup last saved: ${formatLibraryCopyDate(offlineAt)}.`;
+}
+
+async function fetchLibraryBackupTables() {
+  const tables = {};
+  for (const table of LIBRARY_BACKUP_TABLES) {
+    const rows = [];
+    for (let offset = 0; ; offset += 1000) {
+      const page = await supabaseTableRequest(table, {query:`?select=*&limit=1000&offset=${offset}`});
+      rows.push(...(Array.isArray(page) ? page : []));
+      if (!Array.isArray(page) || page.length < 1000) break;
+    }
+    tables[table] = rows;
+  }
+  return tables;
+}
+
+async function refreshCloudLibraryTimestamp() {
+  if (!supabaseSession?.user?.id || guestMode) return '';
+  const loadedAt = new Date().toISOString();
+  try { localStorage.setItem(LIBRARY_CLOUD_LOADED_AT_KEY, loadedAt); } catch (_) {}
+  try {
+    const rows = await supabaseTableRequest('user_settings', {query:'?select=library_updated_at&limit=1'});
+    const updatedAt = rows?.[0]?.library_updated_at || '';
+    if (updatedAt) {
+      try { localStorage.setItem(LIBRARY_CLOUD_UPDATED_AT_KEY, updatedAt); } catch (_) {}
+      return updatedAt;
+    }
+  } catch (error) {
+    console.info('Cloud library timestamps need supabase_library_timestamps.sql:', error.message);
+  }
+  try { localStorage.removeItem(LIBRARY_CLOUD_UPDATED_AT_KEY); } catch (_) {}
+  return loadedAt;
+}
+
+async function exportLibraryBackup() {
+  if (!supabaseSession?.user?.id || guestMode) {
+    setAccountStatus('Sign in to create a cloud library backup.', true);
+    return;
+  }
+  setAccountStatus('Preparing a dated library backup…', false, true);
+  try {
+    const tables = await fetchLibraryBackupTables();
+    const createdAt = new Date().toISOString();
+    let libraryTimestamp = createdAt;
+    try { libraryTimestamp = localStorage.getItem(LIBRARY_CLOUD_UPDATED_AT_KEY) || createdAt; } catch (_) {}
+    const backup = {
+      format: LIBRARY_BACKUP_FORMAT,
+      version: 1,
+      userId: String(supabaseSession.user.id),
+      createdAt,
+      libraryTimestamp,
+      tables
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `my-reading-tracker-backup-${createdAt.slice(0,10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try { localStorage.setItem(LIBRARY_OFFLINE_BACKUP_AT_KEY, createdAt); } catch (_) {}
+    renderLibraryBackupTimestamps();
+    setAccountStatus(`Library backup saved with timestamp ${formatLibraryCopyDate(createdAt)}.`);
+  } catch (error) {
+    console.warn('Could not create a complete library backup:', error);
+    setAccountStatus(`Backup stopped before download. ${error.message || 'A library table could not be read.'}`, true);
+  }
+}
+
+async function importLibraryBackup(file) {
+  const input = document.getElementById('library-backup-file');
+  if (!file) return;
+  try {
+    if (!supabaseSession?.user?.id || guestMode) throw new Error('Sign in to restore a library backup to your cloud account.');
+    const backup = JSON.parse(await file.text());
+    if (backup?.format !== LIBRARY_BACKUP_FORMAT || !backup?.tables || typeof backup.tables !== 'object') {
+      throw new Error('This file is not a My Reading Tracker library backup.');
+    }
+    if (String(backup.userId || '') !== String(supabaseSession.user.id)) {
+      throw new Error('This backup belongs to a different account. Sign in to the account that created it.');
+    }
+    if (!backup.createdAt || !Number.isFinite(Date.parse(backup.createdAt))) {
+      throw new Error('This backup does not contain a valid saved date.');
+    }
+    const missing = LIBRARY_BACKUP_TABLES.filter(table => !Array.isArray(backup.tables[table]));
+    if (missing.length) throw new Error(`The backup is incomplete. Missing data for ${missing.join(', ')}.`);
+    pendingLibraryBackupRestore = backup;
+    let cloudAt = '';
+    try { cloudAt = localStorage.getItem(LIBRARY_CLOUD_UPDATED_AT_KEY) || localStorage.getItem(LIBRARY_CLOUD_LOADED_AT_KEY) || ''; } catch (_) {}
+    const offlineAt = backup.libraryTimestamp || backup.createdAt;
+    const cloudDateLabel = (() => {
+      try { return localStorage.getItem(LIBRARY_CLOUD_UPDATED_AT_KEY) ? 'The cloud library was last changed' : 'The cloud library was last loaded on this device'; }
+      catch (_) { return 'The cloud library was last loaded on this device'; }
+    })();
+    const message = `You are about to restore ${backup.tables.books.length} books from the offline backup saved ${formatLibraryCopyDate(offlineAt)}. ${cloudDateLabel} ${formatLibraryCopyDate(cloudAt)}. A dated safety copy of the current cloud library will download before changes begin. Matching cloud records will be overwritten by this backup. Cloud-only records will be kept. Continue only if these dates and the account are correct.`;
+    showAppDialog(
+      'Confirm Library Restore',
+      message,
+      '<button class="account-secondary" type="button" onclick="pendingLibraryBackupRestore=null;closeAppDialog()">Cancel</button><button class="account-primary" type="button" onclick="confirmLibraryBackupRestore()">Restore And Replace Matching Records</button>'
+    );
+  } catch (error) {
+    setAccountStatus(error.message || 'Could not read this library backup.', true);
+  } finally {
+    if (input) input.value = '';
+  }
+}
+
+async function confirmLibraryBackupRestore() {
+  const backup = pendingLibraryBackupRestore;
+  pendingLibraryBackupRestore = null;
+  closeAppDialog();
+  if (!backup || !supabaseSession?.user?.id || guestMode) return;
+  setAccountStatus('Restoring library records to the cloud…', false, true);
+  try {
+    const previousTables = await fetchLibraryBackupTables();
+    const safetyCopyAt = new Date().toISOString();
+    let safetyLibraryTimestamp = safetyCopyAt;
+    try { safetyLibraryTimestamp = localStorage.getItem(LIBRARY_CLOUD_UPDATED_AT_KEY) || safetyCopyAt; } catch (_) {}
+    const safetyCopy = {
+      format:LIBRARY_BACKUP_FORMAT,
+      version:1,
+      userId:String(supabaseSession.user.id),
+      createdAt:safetyCopyAt,
+      libraryTimestamp:safetyLibraryTimestamp,
+      tables:previousTables
+    };
+    const safetyUrl = URL.createObjectURL(new Blob([JSON.stringify(safetyCopy, null, 2)], {type:'application/json'}));
+    const safetyLink = document.createElement('a');
+    safetyLink.href = safetyUrl;
+    safetyLink.download = `my-reading-tracker-cloud-safety-${safetyCopyAt.slice(0,10)}.json`;
+    document.body.appendChild(safetyLink);
+    safetyLink.click();
+    safetyLink.remove();
+    setTimeout(() => URL.revokeObjectURL(safetyUrl), 1000);
+    for (const table of LIBRARY_BACKUP_TABLES) {
+      const rows = backup.tables[table] || [];
+      for (const row of rows) {
+        if (row?.user_id && String(row.user_id) !== String(supabaseSession.user.id)) {
+          throw new Error(`Restore stopped because ${table} contains a record for another user.`);
+        }
+      }
+      const restoreRows = table === 'user_settings'
+        ? rows.map(({library_updated_at, ...row}) => row)
+        : rows;
+      for (let offset = 0; offset < restoreRows.length; offset += 250) {
+        const batch = restoreRows.slice(offset, offset + 250);
+        if (!batch.length) continue;
+        const conflict = table === 'user_settings' ? 'user_id' : 'id';
+        await supabaseTableRequest(table, {
+          method:'POST',
+          query:`?on_conflict=${conflict}`,
+          body:batch,
+          prefer:'resolution=merge-duplicates,return=minimal'
+        });
+      }
+    }
+    const restoredAt = new Date().toISOString();
+    try {
+      localStorage.setItem(LIBRARY_CLOUD_LOADED_AT_KEY, restoredAt);
+      localStorage.setItem(LIBRARY_OFFLINE_BACKUP_AT_KEY, backup.libraryTimestamp || backup.createdAt);
+    } catch (_) {}
+    trackerStarted = false;
+    await startTracker();
+    renderLibraryBackupTimestamps();
+    setAccountStatus(`Library backup from ${formatLibraryCopyDate(backup.libraryTimestamp || backup.createdAt)} restored. Matching cloud records were updated. Cloud-only records were kept.`);
+  } catch (error) {
+    console.error('Library backup restore failed:', error);
+    setAccountStatus(`Restore stopped. Some earlier table batches may already have been applied. ${error.message || ''}`, true);
+  }
 }
 
 function withReadingYearPayload(session) {
@@ -22093,6 +22314,8 @@ async function startTracker() {
   rebuildRereadPool();
   await loadPickerPreferences();
   buildPicker();
+  await refreshCloudLibraryTimestamp();
+  renderLibraryBackupTimestamps();
   applyHashRoute();
   consumeAmazonShareLink();
   setTimeout(applyHashRoute, 100);
