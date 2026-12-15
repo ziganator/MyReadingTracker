@@ -6,6 +6,7 @@
 <title>My Reading Tracker</title>
 <style>
 .offline-library-banner { position:sticky; top:0; z-index:10000; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:0.6rem; padding:0.65rem 1rem; background:#283b38; color:#fff; font:0.85rem system-ui; }
+body.offline-library .book-detail-thought-share, body.offline-library .book-detail-status-share-row { display:none !important; }
 [hidden] { display:none !important; }
 </style>
 <link rel="icon" type="image/png" href="assets/mrt-app-icon-20260812.png">
@@ -6173,9 +6174,10 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     <p data-device-library-status aria-live="polite"></p>
     <div id="account-offline" hidden>
       <h2>Offline Library</h2>
-      <p>You are browsing the library saved on this device. Editing, social features, and Book Clubs require a cloud connection.</p>
+      <p>Book and reading-history edits save on this device. They are not sent to the cloud. Social features and Book Clubs require a connection.</p>
       <div class="account-actions">
         <button class="account-primary" type="button" onclick="exitOfflineLibrary()">Return To Sign In</button>
+        <button class="account-secondary" type="button" onclick="downloadDeviceLibraryBackup()">Download Device Backup</button>
         <button class="account-secondary" type="button" onclick="hideAccountPanel()">Close</button>
       </div>
     </div>
@@ -6296,6 +6298,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             <button class="account-primary" type="button" data-device-save onclick="saveDeviceLibrary()">Save Library On This Device</button>
             <button class="account-secondary" type="button" data-offline-launch hidden onclick="startOfflineLibrary()">Open Offline Library</button>
             <button class="account-secondary" type="button" data-device-remove hidden onclick="removeDeviceLibrary()">Remove Device Copy</button>
+            <button class="account-secondary" type="button" onclick="downloadDeviceLibraryBackup()">Download Device Backup</button>
           </div>
           <p>Save a dated copy of your library to this device, then use it to restore library records to this same account. Backups are private JSON files.</p>
           <p id="library-cloud-timestamp" class="library-backup-date" aria-live="polite"></p>
@@ -6421,7 +6424,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.3';
+const SITE_VERSION = '2026.12.15.4';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -6444,16 +6447,18 @@ let deviceLibrary = null;
 let deviceLibraryBusy = false;
 const cloudFetch = window.fetch.bind(window);
 window.fetch = (...args) => offlineMode
-  ? Promise.reject(new Error('This library is offline and read-only. Return to sign in to connect.'))
+  ? Promise.reject(new Error('This feature needs a connection. Your offline library edits are saved on this device.'))
   : cloudFetch(...args);
 document.addEventListener('click', event => {
   if (!offlineMode) return;
   const control = event.target.closest('[onclick]');
   const action = control?.getAttribute('onclick') || '';
-  if (/(?:save|delete|remove|import|export|addBook|openBookEditor|openReadingSessionEditor|openStoryEditor|startGuestDemo|social|book.?club|openCollectionManager|signOutAccount)/i.test(action)) {
+  const actionName = action.trim().match(/^([\w$]+)\s*\(/)?.[1] || '';
+  const localAction = /BookEditor|ReadingSession/.test(actionName) || /^(?:saveBookDetailStatus|saveBookDetailThoughts|openAddBookDialog|saveAddedBook|saveQuickAddedBook|showDeleteBookConfirmation|deleteBookFromLibrary|deleteOwnedEdition|saveSynopsisEditor|persistBookSynopsis|downloadDeviceLibraryBackup)$/.test(actionName);
+  if (!localAction && /(?:save|delete|remove|import|export|addBook|openStoryEditor|startGuestDemo|social|book.?club|openCollectionManager|signOutAccount)/i.test(actionName)) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    alert('Offline Library is read-only. Return to sign in to edit your library or use online features.');
+    alert('This feature needs a cloud connection. Book and reading-history edits can be saved on this device.');
   }
 }, true);
 let trackerStarted = false;
@@ -7696,7 +7701,7 @@ async function refreshSupabaseAccessToken() {
 }
 
 async function supabaseTableRequest(table, {method='GET', query='', body=null, prefer='', retry=true}={}) {
-  if (offlineMode) throw new Error('Offline library is read-only. Return to sign in to use the cloud.');
+  if (offlineMode) return offlineLibraryTableRequest(table, {method, query, body, prefer});
   if (!supabaseSession?.access_token) throw new Error('Sign in before importing.');
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
     method,
@@ -7749,6 +7754,153 @@ function validDeviceLibrary(copy) {
     LIBRARY_BACKUP_TABLES.every(table => Array.isArray(copy.tables?.[table]));
 }
 
+let offlineLibraryWriteQueue = Promise.resolve();
+const OFFLINE_EDIT_TABLES = new Set(['books','authors','series','editions','reading_sessions','book_collections']);
+
+function renderOfflineSaveStatus(error='') {
+  document.querySelectorAll('[data-offline-save-status]').forEach(label => {
+    label.textContent = error || (deviceLibrary?.localDirty
+      ? `Offline Library · Saved On This Device ${formatLibraryCopyDate(deviceLibrary.localUpdatedAt)} · Not Synced`
+      : `Offline Library · Device Copy Saved ${formatLibraryCopyDate(deviceLibrary?.createdAt)}`);
+  });
+}
+
+function downloadDeviceLibraryBackup() {
+  if (!validDeviceLibrary(deviceLibrary)) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(deviceLibrary, null, 2)], {type:'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `my-reading-tracker-device-${(deviceLibrary.localUpdatedAt || deviceLibrary.createdAt).slice(0,10)}.json`;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function offlineBooksWithRelations(tables) {
+  return tables.books.map(book => ({...book,
+    authors: tables.authors.find(row => row.id === book.author_id),
+    series: tables.series.find(row => row.id === book.series_id),
+    editions: tables.editions.filter(row => row.book_id === book.id),
+    reading_sessions: tables.reading_sessions.filter(row => row.book_id === book.id),
+    short_stories: tables.short_stories.filter(row => row.book_id === book.id)
+  }));
+}
+
+function reloadOfflineBooks() {
+  ['books','tbr','wishlist','ratings_2024','ratings_2025','ratings_2026'].forEach(key => DATA[key] = []);
+  offlineBooksWithRelations(deviceLibrary.tables).forEach(book => mergeDatabaseBook(databaseBookToLocal(book)));
+  databaseSeriesRecords = new Map();
+  deviceLibrary.tables.series.forEach(cacheDatabaseSeriesRecord);
+  rebuildReadYearBuckets();
+  return deviceLibrary.tables.books.filter(book => !book.deleted_at).length;
+}
+
+// Only the small query vocabulary used by the library editors is accepted.
+// Reject unsupported filters rather than accidentally modifying every row.
+function offlineQueryRows(rows, query) {
+  const params = new URLSearchParams(query.replace(/^\?/, ''));
+  let selected = [...rows];
+  for (const [field, filter] of params) {
+    if (['select','order','limit','offset','on_conflict'].includes(field)) continue;
+    const dot = filter.indexOf('.');
+    const op = filter.slice(0, dot), value = filter.slice(dot + 1);
+    if (op === 'eq') selected = selected.filter(row => String(row[field] ?? '') === value);
+    else if (op === 'is' && value === 'null') selected = selected.filter(row => row[field] == null);
+    else if (op === 'in' && /^\(.*\)$/.test(value)) selected = selected.filter(row => value.slice(1,-1).split(',').includes(String(row[field])));
+    else throw new Error(`This filter is not available offline: ${field}.`);
+  }
+  if (params.has('order')) {
+    const orders = params.get('order').split(',').map(order => order.split('.'));
+    selected.sort((a,b) => {
+      for (const [field,direction] of orders) {
+        const difference = String(a[field] ?? '').localeCompare(String(b[field] ?? ''), undefined, {numeric:true});
+        if (difference) return direction === 'desc' ? -difference : difference;
+      }
+      return 0;
+    });
+  }
+  const offset = Number(params.get('offset') || 0);
+  return selected.slice(offset, params.has('limit') ? offset + Number(params.get('limit')) : undefined);
+}
+
+async function commitOfflineLibrary(copy, expectedRevision, expectedCopy=copy) {
+  // Compare and replace inside one transaction to prevent stale tabs overwriting edits.
+  const db = await new Promise((resolve,reject) => {
+    const request = indexedDB.open('reading-tracker-library', 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  try {
+    await new Promise((resolve,reject) => {
+      const tx = db.transaction('copies','readwrite');
+      const store = tx.objectStore('copies');
+      let conflict = false;
+      const request = store.get('library');
+      request.onsuccess = () => {
+        const current = request.result;
+        const matches = expectedCopy ? current && current.userId === expectedCopy.userId &&
+          current.createdAt === expectedCopy.createdAt && Number(current.localRevision || 0) === expectedRevision : !current;
+        if (!matches) {
+          conflict = true; tx.abort(); return;
+        }
+        store.put(copy,'library');
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(new Error(conflict
+        ? 'The device library changed in another tab. Reopen the offline library before editing.'
+        : 'Device storage could not save this change. Free space and try again.'));
+      tx.onerror = () => reject(new Error('Device storage could not save this change.'));
+    });
+  } finally { db.close(); }
+}
+
+async function offlineLibraryTableRequest(table, {method='GET',query='',body=null}={}) {
+  if (!validDeviceLibrary(deviceLibrary) || !LIBRARY_BACKUP_TABLES.includes(table)) throw new Error('This feature requires a cloud connection.');
+  if (method === 'GET') {
+    await offlineLibraryWriteQueue;
+    const rows = table === 'books' && query.includes('(') ? offlineBooksWithRelations(deviceLibrary.tables) : deviceLibrary.tables[table];
+    return JSON.parse(JSON.stringify(offlineQueryRows(rows,query)));
+  }
+  if (!OFFLINE_EDIT_TABLES.has(table) || !['POST','PATCH','DELETE'].includes(method)) throw new Error('This feature cannot be edited offline yet.');
+  if (['PATCH','DELETE'].includes(method) && ![...new URLSearchParams(query.replace(/^\?/,''))].some(([key]) => !['select','order','limit','offset','on_conflict'].includes(key))) throw new Error('Offline changes require a record filter.');
+  const write = offlineLibraryWriteQueue.then(async () => {
+    const next = JSON.parse(JSON.stringify(deviceLibrary));
+    const revision = Number(next.localRevision || 0);
+    const rows = next.tables[table];
+    const matched = offlineQueryRows(rows,query);
+    const timestamp = new Date().toISOString();
+    let result;
+    if (method === 'POST') {
+      result = (Array.isArray(body) ? body : [body]).map(row => ({...row,
+        id: row.id || crypto.randomUUID(), user_id: next.userId, created_at: row.created_at || timestamp}));
+      if (result.some(row => rows.some(existing => existing.id && existing.id === row.id))) throw new Error('That local record already exists.');
+      rows.push(...result);
+    } else if (method === 'PATCH') {
+      if (!matched.length) {
+        if (new URLSearchParams(query.replace(/^\?/, '')).has('id')) throw new Error('This record no longer exists in the device library.');
+        return [];
+      }
+      if (body?.id || (body?.user_id && body.user_id !== next.userId)) throw new Error('Local record identity cannot be changed.');
+      matched.forEach(row => Object.assign(row,body));
+      result = matched;
+    } else {
+      result = matched;
+      next.tables[table] = rows.filter(row => !matched.includes(row));
+      next.localDeletions = [...(next.localDeletions || []), ...matched.map(row => ({table,record:row,deletedAt:timestamp}))];
+    }
+    next.localDirty = true;
+    next.localUpdatedAt = timestamp;
+    next.localRevision = revision + 1;
+    await commitOfflineLibrary(next,revision);
+    deviceLibrary = next;
+    renderOfflineSaveStatus();
+    renderDeviceLibraryStatus();
+    return JSON.parse(JSON.stringify(result));
+  });
+  offlineLibraryWriteQueue = write.catch(() => {});
+  try { return await write; }
+  catch (error) { renderOfflineSaveStatus(`Not Saved · ${error.message}`); throw error; }
+}
+
 function renderDeviceLibraryStatus(message='') {
   const available = validDeviceLibrary(deviceLibrary);
   const sameAccount = !supabaseSession?.user?.id || deviceLibrary?.userId === String(supabaseSession.user.id);
@@ -7763,7 +7915,7 @@ function renderDeviceLibraryStatus(message='') {
   });
   document.querySelectorAll('[data-device-library-status]').forEach(label => {
     label.textContent = message || (available
-      ? `Device library saved ${formatLibraryCopyDate(deviceLibrary.createdAt)} (${deviceLibrary.tables.books.length} books). ${sameAccount ? 'Available for offline browsing.' : 'Saved for another account.'}`
+      ? `Device library saved ${formatLibraryCopyDate(deviceLibrary.createdAt)} (${deviceLibrary.tables.books.filter(book => !book.deleted_at).length} books). ${deviceLibrary.localDirty ? `Local edits last saved ${formatLibraryCopyDate(deviceLibrary.localUpdatedAt)}. Changes have not been synced to the cloud.` : (sameAccount ? 'Available offline.' : 'Saved for another account.')}`
       : 'No offline library saved on this device. Sign in and use Save Library On This Device in Settings.');
   });
   document.getElementById('account-offline').hidden = !offlineMode;
@@ -7777,8 +7929,10 @@ async function saveDeviceLibrary() {
   if (deviceLibraryBusy || offlineMode || guestMode || !supabaseSession?.user?.id) return;
   if (deviceLibrary && deviceLibrary.userId !== String(supabaseSession.user.id) &&
       !confirm('Replace the offline library saved for another account on this device?')) return;
+  if (deviceLibrary?.localDirty && !confirm(`This device has local edits saved ${formatLibraryCopyDate(deviceLibrary.localUpdatedAt)} that have not been synced. Download a device backup before replacing them. Replace the device library with the cloud copy?`)) return;
   deviceLibraryBusy = true;
   const userId = String(supabaseSession.user.id);
+  const previousCopy = deviceLibrary;
   renderDeviceLibraryStatus('Saving a complete library on this device…');
   try {
     const tables = await fetchLibraryBackupTables();
@@ -7786,7 +7940,7 @@ async function saveDeviceLibrary() {
     const createdAt = new Date().toISOString();
     const copy = {format: LIBRARY_BACKUP_FORMAT, version: 1, userId, createdAt,
       libraryTimestamp: tables.user_settings[0]?.library_updated_at || createdAt, tables};
-    await deviceLibraryRecord('put', copy);
+    await commitOfflineLibrary(copy, Number(previousCopy?.localRevision || 0), previousCopy || null);
     deviceLibrary = copy;
     // Persistence is a best-effort request; IndexedDB can still be cleared by the user.
     navigator.storage?.persist?.().catch(() => {});
@@ -7800,7 +7954,7 @@ async function saveDeviceLibrary() {
 }
 
 async function removeDeviceLibrary() {
-  if (deviceLibraryBusy || !confirm('Remove the offline library from this device? Your cloud library will be kept.')) return;
+  if (deviceLibraryBusy || !confirm(`Remove the offline library from this device? ${deviceLibrary?.localDirty ? 'Local edits have not been synced and will be lost. Download a device backup first. ' : ''}Your cloud library will be kept.`)) return;
   try {
     await deviceLibraryRecord('delete');
     deviceLibrary = null;
@@ -7829,8 +7983,9 @@ async function startOfflineLibrary() {
     }
     deviceLibrary = copy;
     offlineMode = true;
-    guestMode = true; // Existing guest presentation hides editing controls.
-    supabaseSession = null;
+    document.body.classList.add('offline-library');
+    guestMode = true; // Online-only features retain their guest restrictions.
+    supabaseSession = {user: {id: copy.userId}}; // Local owner identity, without auth tokens.
     trackerStarted = true;
     const tables = copy.tables;
     Object.keys(DATA).forEach(key => { if (Array.isArray(DATA[key])) DATA[key] = []; });
@@ -7863,8 +8018,9 @@ async function startOfflineLibrary() {
     document.getElementById('loading-overlay').style.display = 'none';
     const banner = document.createElement('div');
     banner.className = 'offline-library-banner';
-    banner.innerHTML = `<span>Offline Library · Read Only · Saved ${esc(formatLibraryCopyDate(copy.createdAt))}</span><button class="account-secondary" type="button" onclick="exitOfflineLibrary()">Return To Sign In</button>`;
+    banner.innerHTML = '<span data-offline-save-status></span><button class="account-secondary" type="button" onclick="exitOfflineLibrary()">Return To Sign In</button>';
     document.body.prepend(banner);
+    renderOfflineSaveStatus();
     buildHeaderStats(); buildNav(); buildLogDetail(); buildBooks(); buildSeries();
     buildTBR(); buildAuthors(); buildPicker();
     applyHashRoute();
@@ -13047,6 +13203,7 @@ async function loadDatabaseSeries() {
 }
 
 async function loadDatabaseBooks() {
+  if (offlineMode) return reloadOfflineBooks();
   try {
     let books = null;
     let lastError = null;
@@ -13901,7 +14058,7 @@ function openAddBookDialog(defaultStatus='TBR') {
   applyBookEditorViewMode();
   updateShortStoryFullBookControls();
   updatePausedPageControls();
-  setAddBookMode('search');
+  setAddBookMode(offlineMode ? 'manual' : 'search');
 }
 
 function updateAddBookOwnedDefault() {
@@ -13912,6 +14069,10 @@ function updateAddBookOwnedDefault() {
 }
 
 function setAddBookMode(mode) {
+  if (offlineMode && !['manual','quick'].includes(mode)) {
+    alert('Online lookup needs a connection. Use Enter Manually or Quick Add to save a book on this device.');
+    return;
+  }
   stopAddBookBarcodeScanner();
   addBookMode = mode;
   document.getElementById('add-mode-manual')?.classList.toggle('active', mode === 'manual');
@@ -16821,7 +16982,7 @@ function bookReadingSessionsHTML(book) {
           </div>
           <div class="reading-session-actions">
             ${session.rating ? `<div>${ratingDisplay(session.rating)}</div>` : ''}
-            ${guestMode || !session.id ? '' : `<button class="editor-button" type="button" onclick="openReadingSessionEditor(${jsArg(bookRouteKey(book))},${jsArg(session.id)})">Edit</button>`}
+            ${(guestMode && !offlineMode) || !session.id ? '' : `<button class="editor-button" type="button" onclick="openReadingSessionEditor(${jsArg(bookRouteKey(book))},${jsArg(session.id)})">Edit</button>`}
           </div>
         </div>`;
       }).join('')
@@ -16829,14 +16990,14 @@ function bookReadingSessionsHTML(book) {
   return `<section class="book-reading-sessions-section">
     <div class="book-reading-sessions-head">
       <h4>Reading Sessions</h4>
-      ${guestMode ? '' : `<button class="editor-button" type="button" onclick="openReadingSessionEditor(${jsArg(bookRouteKey(book))})">Add Read</button>`}
+      ${(guestMode && !offlineMode) ? '' : `<button class="editor-button" type="button" onclick="openReadingSessionEditor(${jsArg(bookRouteKey(book))})">Add Read</button>`}
     </div>
     <div class="reading-session-list">${rows}</div>
   </section>`;
 }
 
 function openReadingSessionEditor(bookKey, sessionId='') {
-  if (guestMode) return;
+  if ((guestMode && !offlineMode)) return;
   const book = findBookByRouteKey(bookKey);
   if (!book?.database_id) return;
   const sessions = sortedReadingSessions(book);
@@ -17596,7 +17757,7 @@ function renderBookDetailPage(title, source='', key='') {
           <button type="button" onclick="navigateBookDetail(-1)" ${detailNav.previous ? '' : 'disabled'}>← Previous</button>
           <button type="button" onclick="navigateBookDetail(1)" ${detailNav.next ? '' : 'disabled'}>Next →</button>
         </div>
-        ${guestMode ? '' : `<button class="book-detail-edit" type="button" title="Edit book" aria-label="Edit book"
+        ${(guestMode && !offlineMode) ? '' : `<button class="book-detail-edit" type="button" title="Edit book" aria-label="Edit book"
           onclick="openBookEditor(${jsArg(activeBookDetailTitle)},${jsArg(activeBookDetailSource)},${jsArg(activeBookDetailKey)})">⚙</button>`}
       </div>
       <div class="book-card">
@@ -17668,7 +17829,7 @@ function renderBookDetailPage(title, source='', key='') {
 
       </div>
 
-      ${guestMode
+      ${(guestMode && !offlineMode)
         ? `<div class="book-detail-status-panel"><strong>Status:</strong> ${esc(b.status ? libraryBookStatus(b) : (source === 'calendar' ? 'Read' : '—'))}</div>`
         : bookDetailStatusControlsHTML(b, source)}
 
@@ -17686,8 +17847,8 @@ function renderBookDetailPage(title, source='', key='') {
           </div>
         </section>
         <section class="book-note-column book-detail-thoughts-editor">
-          <div class="book-note-heading"><h4>Thoughts</h4>${guestMode ? '' : '<span style="color:var(--muted);font-size:0.75rem">Saved to this book</span>'}</div>
-          ${guestMode
+          <div class="book-note-heading"><h4>Thoughts</h4>${(guestMode && !offlineMode) ? '' : '<span style="color:var(--muted);font-size:0.75rem">Saved to this book</span>'}</div>
+          ${(guestMode && !offlineMode)
             ? `<div style="white-space:pre-line">${b.thoughts ? esc(b.thoughts) : '<span style="color:var(--muted);font-style:italic">No thoughts have been added yet.</span>'}</div>`
             : `<textarea id="book-detail-thoughts" maxlength="5000" placeholder="Add your thoughts about this book…">${esc(b.thoughts || '')}</textarea>
               <div class="book-detail-thought-actions">
@@ -18037,7 +18198,7 @@ function selectBookEditorEdition(index) {
 }
 
 function openBookEditor(title, source='', key='') {
-  if (guestMode) return;
+  if ((guestMode && !offlineMode)) return;
   const book = localBookByTitle(title, key);
   if (!book) return;
   selectedBookEditorEdition = book.edition || null;
@@ -18449,6 +18610,7 @@ async function saveBookEditor(originalTitle, source='', key='') {
     updated.database_id = databaseId;
     if (mergeTarget) removeBookFromLocalData(bookIdentity(mergeTarget), mergeTarget.database_id || '');
     updateLocalEditedBook(original, updated);
+    if (offlineMode) await loadDatabaseBooks();
     rebuildSeriesFromLibraryBooks();
     buildHeaderStats();
     buildLogDetail();
@@ -18567,7 +18729,7 @@ function showDeleteBookConfirmation(title, author, databaseId='') {
   body.insertAdjacentHTML('beforeend', `
     <div id="delete-book-confirmation" style="margin-top:1rem;padding:1rem;border:1px solid #b56a6a;background:#fff4f2;border-radius:6px">
       <strong>Delete ${esc(title)}?</strong>
-      <p style="color:var(--muted);margin:0.35rem 0 0.75rem">This removes the book from your library on every device.</p>
+      <p style="color:var(--muted);margin:0.35rem 0 0.75rem">${offlineMode ? 'This removes the book from this device copy. Your cloud library will be kept.' : 'This removes the book from your library on every device.'}</p>
       <div class="account-actions">
         <button class="account-primary" style="background:#9b2020;border-color:#9b2020!important" type="button"
           onclick="deleteBookFromLibrary(${jsArg(title)},${jsArg(author)},${jsArg(databaseId)})">Yes, Delete</button>
@@ -21066,7 +21228,7 @@ function openModal(evt, mode = 'default', recordHistory = true, headerActions = 
   box.classList.toggle('custom-category-modal', mode === 'custom');
   box.classList.toggle('add-book-modal', mode === 'add-book');
   box.classList.toggle('book-editor-modal', mode === 'book-editor');
-  const showBookEditor = mode === 'book-detail' && !guestMode;
+  const showBookEditor = mode === 'book-detail' && (!guestMode || offlineMode);
   if (editButton) editButton.style.display = showBookEditor ? 'block' : 'none';
   if (actions) actions.innerHTML = headerActions || '';
   header?.classList.toggle('book-detail-header', showBookEditor);
