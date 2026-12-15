@@ -7,6 +7,13 @@
 <style>
 .offline-library-banner { position:sticky; top:0; z-index:10000; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:0.6rem; padding:0.65rem 1rem; background:#283b38; color:#fff; font:0.85rem system-ui; }
 body.offline-library .book-detail-thought-share, body.offline-library .book-detail-status-share-row { display:none !important; }
+.app-dialog-box.library-sync-dialog { width:min(720px,100%); max-height:calc(100dvh - 2rem); overflow-y:auto; }
+.library-sync-dates { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:0.75rem; margin:0 0 1rem; }
+.library-sync-dates div { padding:0.65rem; border:1px solid var(--border); border-radius:8px; }
+.library-sync-dates dt { font-weight:700; font-size:0.8rem; }
+.library-sync-dates dd { margin:0.25rem 0 0; }
+.library-sync-records { width:100%; border-collapse:collapse; margin-top:0.65rem; font-size:0.85rem; }
+.library-sync-records td,.library-sync-records th { padding:0.45rem; text-align:left; border-bottom:1px solid var(--border); overflow-wrap:anywhere; }
 [hidden] { display:none !important; }
 </style>
 <link rel="icon" type="image/png" href="assets/mrt-app-icon-20260812.png">
@@ -6293,6 +6300,14 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
         </section>
         <section class="account-settings-section library-backup-section">
           <strong>Library Backup</strong>
+          <p>To sync offline edits, return to sign in, connect to the same account, and review the device and cloud copies here. Sync runs only when you choose a direction.</p>
+          <div class="account-actions">
+            <button class="account-primary" type="button" data-device-sync onclick="reviewLibrarySync()">Review Device And Cloud Sync</button>
+            <button class="account-secondary" type="button" onclick="window.location.reload()">Reload Cloud Library</button>
+            <button class="account-secondary" type="button" onclick="downloadSyncSafetyCopy('device')">Download Last Device Safety Copy</button>
+            <button class="account-secondary" type="button" onclick="downloadSyncSafetyCopy('cloud')">Download Last Cloud Safety Copy</button>
+          </div>
+          <p id="library-sync-status" role="status" aria-live="polite"></p>
           <p>Save a private offline library in this browser or app. Anyone using this device can open it without signing in. Safari, Home Screen shortcuts, and the iOS app keep separate copies. Covers may require a connection.</p>
           <div class="account-actions">
             <button class="account-primary" type="button" data-device-save onclick="saveDeviceLibrary()">Save Library On This Device</button>
@@ -6424,7 +6439,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.4';
+const SITE_VERSION = '2026.12.15.5';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -7726,7 +7741,7 @@ async function supabaseTableRequest(table, {method='GET', query='', body=null, p
 let pendingLibraryBackupRestore = null;
 
 // A single atomic record keeps the last complete copy if saving fails.
-async function deviceLibraryRecord(operation, value) {
+async function deviceLibraryRecord(operation, value, key='library') {
   const db = await new Promise((resolve, reject) => {
     if (!window.indexedDB) return reject(new Error('Device storage is unavailable in this browser.'));
     const request = indexedDB.open('reading-tracker-library', 1);
@@ -7739,8 +7754,8 @@ async function deviceLibraryRecord(operation, value) {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction('copies', operation === 'get' ? 'readonly' : 'readwrite');
       const store = tx.objectStore('copies');
-      const request = operation === 'put' ? store.put(value, 'library')
-        : operation === 'delete' ? store.delete('library') : store.get('library');
+      const request = operation === 'put' ? store.put(value, key)
+        : operation === 'delete' ? store.delete(key) : store.get(key);
       tx.oncomplete = () => resolve(request.result || null);
       tx.onabort = () => reject(tx.error || new Error('Device storage could not be updated.'));
       tx.onerror = () => reject(tx.error || new Error('Device storage could not be read.'));
@@ -7864,6 +7879,7 @@ async function offlineLibraryTableRequest(table, {method='GET',query='',body=nul
   if (['PATCH','DELETE'].includes(method) && ![...new URLSearchParams(query.replace(/^\?/,''))].some(([key]) => !['select','order','limit','offset','on_conflict'].includes(key))) throw new Error('Offline changes require a record filter.');
   const write = offlineLibraryWriteQueue.then(async () => {
     const next = JSON.parse(JSON.stringify(deviceLibrary));
+    if (!next.localDirty && !next.syncBaseTables) next.syncBaseTables = JSON.parse(JSON.stringify(next.tables));
     const revision = Number(next.localRevision || 0);
     const rows = next.tables[table];
     const matched = offlineQueryRows(rows,query);
@@ -7909,6 +7925,7 @@ function renderDeviceLibraryStatus(message='') {
     button.disabled = deviceLibraryBusy;
   });
   document.querySelectorAll('[data-device-save]').forEach(button => button.disabled = deviceLibraryBusy || offlineMode);
+  document.querySelectorAll('[data-device-sync]').forEach(button => button.disabled = deviceLibraryBusy || offlineMode);
   document.querySelectorAll('[data-device-remove]').forEach(button => {
     button.hidden = !available;
     button.disabled = deviceLibraryBusy;
@@ -7939,7 +7956,8 @@ async function saveDeviceLibrary() {
     if (String(supabaseSession?.user?.id) !== userId || offlineMode) throw new Error('Account changed. Device copy was not replaced.');
     const createdAt = new Date().toISOString();
     const copy = {format: LIBRARY_BACKUP_FORMAT, version: 1, userId, createdAt,
-      libraryTimestamp: tables.user_settings[0]?.library_updated_at || createdAt, tables};
+      libraryTimestamp: tables.user_settings[0]?.library_updated_at || createdAt,
+      syncBaseTables: JSON.parse(JSON.stringify(tables)), tables};
     await commitOfflineLibrary(copy, Number(previousCopy?.localRevision || 0), previousCopy || null);
     deviceLibrary = copy;
     // Persistence is a best-effort request; IndexedDB can still be cleared by the user.
@@ -7954,9 +7972,30 @@ async function saveDeviceLibrary() {
 }
 
 async function removeDeviceLibrary() {
-  if (deviceLibraryBusy || !confirm(`Remove the offline library from this device? ${deviceLibrary?.localDirty ? 'Local edits have not been synced and will be lost. Download a device backup first. ' : ''}Your cloud library will be kept.`)) return;
+  if (deviceLibraryBusy || !confirm(`Remove the offline library and its sync safety copies from this device? ${deviceLibrary?.localDirty ? 'Local edits have not been synced and will be lost. Download a device backup first. ' : ''}Your cloud library will be kept.`)) return;
   try {
-    await deviceLibraryRecord('delete');
+    const owner = deviceLibrary?.userId;
+    const db = await new Promise((resolve,reject) => {
+      const request = indexedDB.open('reading-tracker-library',1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve,reject) => {
+        const tx = db.transaction('copies','readwrite');
+        const request = tx.objectStore('copies').openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          const key = String(cursor.key);
+          if (key === 'library' || (owner && (key === `sync-safety:${owner}` || key.startsWith(`sync-safety-history:${owner}:`)))) cursor.delete();
+          cursor.continue();
+        };
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error || new Error('Device copies could not be removed.'));
+        tx.onerror = () => reject(tx.error || new Error('Device copies could not be removed.'));
+      });
+    } finally { db.close(); }
     deviceLibrary = null;
     renderDeviceLibraryStatus();
   } catch (error) { renderDeviceLibraryStatus(`Could not remove the device copy. ${error.message}`); }
@@ -8031,6 +8070,249 @@ function formatLibraryCopyDate(value) {
   const date = value ? new Date(value) : null;
   if (!date || !Number.isFinite(date.getTime())) return 'Not recorded';
   return date.toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
+}
+
+let pendingLibrarySync = null;
+
+function syncRowKey(table, row) {
+  return table === 'book_collections' ? `${row.book_id}|${row.collection_id}` : String(row.id || '');
+}
+
+function syncComparableRow(table, row) {
+  if (!row) return null;
+  const ignored = new Set(['created_at','updated_at','library_updated_at']);
+  if (table === 'book_collections') ignored.add('id'); // Older local copies generated a synthetic ID.
+  if (table === 'books') ignored.add('book_club_id'); // Shared club assignments are online-only.
+  return Object.fromEntries(Object.keys(row).sort().filter(key => !ignored.has(key)).map(key => [key,row[key]]));
+}
+
+function syncStableJSON(value) {
+  if (Array.isArray(value)) return JSON.stringify(value.map(item => JSON.parse(syncStableJSON(item))));
+  if (value && typeof value === 'object') return JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key,JSON.parse(syncStableJSON(value[key]))])));
+  return JSON.stringify(value === undefined ? null : value);
+}
+
+function syncTablesFingerprint(tables) {
+  return syncStableJSON(Object.fromEntries(LIBRARY_BACKUP_TABLES.map(table => [table,
+    [...tables[table]].sort((a,b) => (a.id || syncRowKey(table,a) || a.user_id || '').localeCompare(b.id || syncRowKey(table,b) || b.user_id || ''))
+  ])));
+}
+
+function buildLibrarySyncPlan(copy, cloud) {
+  const operations = [];
+  const hasBase = !!copy.syncBaseTables && [...OFFLINE_EDIT_TABLES].every(table => Array.isArray(copy.syncBaseTables[table]));
+  if (!copy.localDirty) return {operations,hasBase,conflicts:0};
+  for (const table of OFFLINE_EDIT_TABLES) {
+    const base = new Map((hasBase ? copy.syncBaseTables[table] : []).map(row => [syncRowKey(table,row),row]));
+    const remote = new Map(cloud[table].map(row => [syncRowKey(table,row),row]));
+    const local = new Map(copy.tables[table].map(row => [syncRowKey(table,row),row]));
+    for (const [key,row] of local) {
+      if (!key || (row.user_id && String(row.user_id) !== copy.userId)) throw new Error(`Invalid owner or record in ${table}.`);
+      const original = base.get(key), current = remote.get(key);
+      const nextFields = syncComparableRow(table,row), baseFields = syncComparableRow(table,original);
+      if (hasBase && syncStableJSON(nextFields) === syncStableJSON(baseFields)) continue;
+      // With no baseline, an explicit confirmation is required for all differences.
+      const payload = {};
+      for (const [field,value] of Object.entries(nextFields)) {
+        if (['id','user_id','book_id','collection_id'].includes(field)) continue;
+        if ((!hasBase || !original || syncStableJSON(value) !== syncStableJSON(baseFields?.[field])) &&
+            syncStableJSON(value) !== syncStableJSON(current?.[field])) payload[field] = value;
+      }
+      if (current && !Object.keys(payload).length) continue;
+      if (!current) Object.assign(payload,nextFields,{user_id:copy.userId});
+      const conflict = current ? (!hasBase || !original || Object.keys(payload).some(field =>
+        syncStableJSON(current[field]) !== syncStableJSON(baseFields?.[field]))) : !!original;
+      operations.push({table,key,row,current,payload,method:current ? 'PATCH' : 'POST',conflict});
+    }
+    const deletions = new Map((copy.localDeletions || []).filter(item => item.table === table).map(item => [syncRowKey(table,item.record),item.record]));
+    if (hasBase) for (const [key,row] of base) if (!local.has(key)) deletions.set(key,row);
+    for (const [key,row] of deletions) {
+      if (local.has(key) || !remote.has(key)) continue;
+      const current = remote.get(key), original = base.get(key) || row;
+      operations.push({table,key,row,current,method:'DELETE',conflict:syncStableJSON(syncComparableRow(table,current)) !== syncStableJSON(syncComparableRow(table,original))});
+    }
+  }
+  return {operations,hasBase,conflicts:operations.filter(op => op.conflict).length};
+}
+
+function setLibrarySyncStatus(message, error=false) {
+  const label = document.getElementById('library-sync-status');
+  if (label) { label.textContent = message; label.style.color = error ? '#9b2020' : ''; }
+}
+
+function requireLibrarySyncAccount(userId) {
+  if (offlineMode || guestMode || !supabaseSession?.access_token || String(supabaseSession.user?.id) !== userId) {
+    throw new Error('Return to sign in and connect to the same cloud account before syncing.');
+  }
+}
+
+async function fetchStableSyncCloud(userId) {
+  requireLibrarySyncAccount(userId);
+  const before = await supabaseTableRequest('user_settings',{query:'?select=library_updated_at&limit=1'});
+  const tables = await fetchLibraryBackupTables();
+  const after = await supabaseTableRequest('user_settings',{query:'?select=library_updated_at&limit=1'});
+  requireLibrarySyncAccount(userId);
+  if (before[0]?.library_updated_at !== after[0]?.library_updated_at) throw new Error('The cloud library changed while being read. Review sync again.');
+  return tables;
+}
+
+async function reviewLibrarySync() {
+  if (deviceLibraryBusy) return;
+  pendingLibrarySync = null;
+  deviceLibraryBusy = true;
+  renderDeviceLibraryStatus();
+  setLibrarySyncStatus('Comparing the device and cloud libraries…');
+  try {
+    const copy = await deviceLibraryRecord('get');
+    if (!validDeviceLibrary(copy)) throw new Error('Save a library on this device before syncing.');
+    requireLibrarySyncAccount(copy.userId);
+    const cloud = await fetchStableSyncCloud(copy.userId);
+    const plan = buildLibrarySyncPlan(copy,cloud);
+    deviceLibrary = copy;
+    pendingLibrarySync = {copy,cloud,plan};
+    const cloudAt = cloud.user_settings[0]?.library_updated_at;
+    const baseAt = copy.libraryTimestamp;
+    const cloudChanged = cloudAt && baseAt ? Date.parse(cloudAt) !== Date.parse(baseAt) : null;
+    const localAt = copy.localUpdatedAt || copy.createdAt;
+    const newer = cloudAt && Date.parse(cloudAt) > Date.parse(localAt) ? 'The cloud date is newer than the device save date.'
+      : cloudAt ? 'The device save date is at least as recent as the cloud date.' : 'The cloud change date is unavailable.';
+    const counts = ['POST','PATCH','DELETE'].map(method => plan.operations.filter(op => op.method === method).length);
+    showAppDialog('Review Device And Cloud Sync',
+      `Device saved: ${formatLibraryCopyDate(localAt)}. Cloud last changed: ${formatLibraryCopyDate(cloudAt)}. Device originally copied from cloud: ${formatLibraryCopyDate(baseAt)}. ${newer} Device clocks can differ; dates do not automatically choose a winner. ${cloudChanged === true ? 'The cloud has changed since this device copy was saved.' : cloudChanged === false ? 'The cloud timestamp matches the device baseline.' : 'The cloud baseline cannot be confirmed.'} Send device changes: ${counts[0]} additions, ${counts[1]} record updates, ${counts[2]} deletions; ${plan.conflicts} conflicting records. ${plan.hasBase ? 'Only fields changed on the device are sent; other cloud fields and cloud-only records are kept.' : 'This older device copy has no comparison baseline. Sending it may replace newer cloud fields, so review the dates carefully.'} Replacing the device copy discards its local edits. Safety copies of both libraries are saved before either action. Cloud writes use multiple requests and may partially complete if interrupted.`,
+      `<button class="account-secondary" type="button" onclick="cancelLibrarySync()">Cancel</button><button class="account-secondary" type="button" onclick="confirmLibrarySync('download')">Replace Device With Cloud</button>${copy.localDirty ? '<button class="account-primary" type="button" onclick="confirmLibrarySync(\'upload\')">Send Device Changes To Cloud</button>' : ''}`);
+    document.querySelector('#app-dialog .app-dialog-box').classList.add('library-sync-dialog');
+    const message = document.getElementById('app-dialog-message');
+    const explanation = message.textContent;
+    const labels = {books:'Book',authors:'Author',series:'Series',editions:'Edition',reading_sessions:'Reading Session',book_collections:'Collection Membership'};
+    const changes = {POST:'Add',PATCH:'Update',DELETE:'Delete'};
+    message.innerHTML = `<dl class="library-sync-dates"><div><dt>Device Saved</dt><dd>${esc(formatLibraryCopyDate(localAt))}</dd></div><div><dt>Cloud Last Changed</dt><dd>${esc(formatLibraryCopyDate(cloudAt))}</dd></div><div><dt>Original Cloud Copy</dt><dd>${esc(formatLibraryCopyDate(baseAt))}</dd></div></dl><p>${esc(explanation)}</p><details><summary>Review ${plan.operations.length} Device Changes (${plan.conflicts} Conflicts)</summary><table class="library-sync-records"><thead><tr><th scope="col">Item</th><th scope="col">Change</th><th scope="col">Conflict</th></tr></thead><tbody>${plan.operations.slice(0,100).map(op => {
+      const book = copy.tables.books.find(row => row.id === op.row.book_id);
+      const title = op.row.title || op.row.name || book?.title || labels[op.table];
+      return `<tr><td>${esc(labels[op.table])}: ${esc(title)}</td><td>${changes[op.method]}</td><td>${op.conflict ? 'Device Will Win' : 'None'}</td></tr>`;
+    }).join('')}</tbody></table>${plan.operations.length > 100 ? '<p>Showing the first 100 changes. The counts include every change.</p>' : ''}</details>`;
+    setLibrarySyncStatus('Comparison ready. Choose a direction after reviewing the dates and warnings.');
+  } catch (error) { setLibrarySyncStatus(error.message,true); }
+  finally { deviceLibraryBusy = false; renderDeviceLibraryStatus(); }
+}
+
+function cancelLibrarySync() { pendingLibrarySync = null; closeAppDialog(); }
+
+async function assertSyncDeviceUnchanged(copy) {
+  const current = await deviceLibraryRecord('get');
+  if (!current || syncStableJSON(current) !== syncStableJSON(copy)) throw new Error('The device library changed. Review sync again before continuing.');
+}
+
+function syncRecordQuery(table,row,userId) {
+  const fields = table === 'book_collections' ? ['book_id','collection_id'] : ['id'];
+  return '?' + [...fields.map(field => `${field}=eq.${encodeURIComponent(row[field])}`),`user_id=eq.${encodeURIComponent(userId)}`].join('&');
+}
+
+async function applyLibrarySyncOperation(op,userId,payload=op.payload) {
+  requireLibrarySyncAccount(userId);
+  let query = op.method === 'POST' ? '' : syncRecordQuery(op.table,op.current,userId);
+  if (op.method !== 'POST') {
+    const versionField = op.current.updated_at ? 'updated_at' : 'created_at';
+    if (!op.current[versionField]) throw new Error(`No cloud record version is available for ${op.table}. Review sync again.`);
+    query += `&${versionField}=eq.${encodeURIComponent(op.current[versionField])}`;
+  }
+  const result = await supabaseTableRequest(op.table,{method:op.method,query,
+    body:op.method === 'DELETE' ? null : op.method === 'POST' ? [{...payload,user_id:userId}] : payload,
+    prefer:'return=representation'});
+  if (!Array.isArray(result) || result.length !== 1) throw new Error('A cloud record changed during sync or could not be saved. Review sync again.');
+  return result[0];
+}
+
+async function confirmLibrarySync(direction) {
+  const pending = pendingLibrarySync;
+  if (!pending || deviceLibraryBusy || !['upload','download'].includes(direction)) return;
+  // This is the overwrite decision, separate from opening the comparison.
+  if (!confirm(direction === 'upload'
+    ? `Send ${pending.plan.operations.length} device changes to the cloud, including ${pending.plan.conflicts} conflicts? Confirmed device changes will overwrite those cloud fields and apply listed deletions. Safety copies will be kept. Avoid editing this account on other devices until sync finishes.`
+    : 'Replace this device library with the cloud library? Local edits will be removed from the active copy. A device safety copy will be kept.')) return;
+  deviceLibraryBusy = true;
+  renderDeviceLibraryStatus();
+  pendingLibrarySync = null;
+  closeAppDialog();
+  let writes = 0;
+  let attemptedCloudWrite = false;
+  setLibrarySyncStatus('Saving safety copies and rechecking the libraries…');
+  try {
+    const {copy,cloud,plan} = pending;
+    requireLibrarySyncAccount(copy.userId);
+    await assertSyncDeviceUnchanged(copy);
+    const fresh = await fetchStableSyncCloud(copy.userId);
+    if (syncTablesFingerprint(fresh) !== syncTablesFingerprint(cloud)) throw new Error('The cloud library changed after the preview. Review sync again.');
+    const safetyAt = new Date().toISOString();
+    const cloudSafety = {format:LIBRARY_BACKUP_FORMAT,version:1,userId:copy.userId,createdAt:safetyAt,
+      libraryTimestamp:fresh.user_settings[0]?.library_updated_at || safetyAt,tables:fresh};
+    const priorSafety = await deviceLibraryRecord('get',null,`sync-safety:${copy.userId}`);
+    if (priorSafety) await deviceLibraryRecord('put',priorSafety,`sync-safety-history:${copy.userId}:${priorSafety.savedAt}`);
+    // Keep the first cloud safety copy on a retry, and always preserve current local edits.
+    const retrySafety = direction === 'upload' && priorSafety?.device.createdAt === copy.createdAt;
+    await deviceLibraryRecord('put',{device:copy,cloud:retrySafety ? priorSafety.cloud : cloudSafety,savedAt:safetyAt},`sync-safety:${copy.userId}`);
+    if (direction === 'upload') {
+      const selections = [];
+      const order = ['authors','series','books','editions','reading_sessions','book_collections'];
+      const ordered = plan.operations.filter(op => op.method !== 'DELETE').sort((a,b) => order.indexOf(a.table)-order.indexOf(b.table));
+      for (const op of ordered) {
+        await assertSyncDeviceUnchanged(copy);
+        let payload = {...op.payload};
+        if (op.table === 'books' && Object.hasOwn(payload,'selected_edition_id')) {
+          selections.push({...op,selection:payload.selected_edition_id});
+          delete payload.selected_edition_id;
+        }
+        if (op.method === 'PATCH' && !Object.keys(payload).length) continue;
+        attemptedCloudWrite = true;
+        const saved = await applyLibrarySyncOperation(op,copy.userId,payload);
+        writes++;
+        setLibrarySyncStatus(`Sending device changes… ${writes} cloud requests confirmed.`);
+        const selection = selections.find(item => item.key === op.key);
+        if (selection) selection.current = saved;
+      }
+      // Books and editions reference each other; apply selections after editions exist.
+      for (const op of selections) {
+        await assertSyncDeviceUnchanged(copy);
+        attemptedCloudWrite = true;
+        await applyLibrarySyncOperation({...op,method:'PATCH'},copy.userId,{selected_edition_id:op.selection});
+        writes++;
+      }
+      for (const op of plan.operations.filter(op => op.method === 'DELETE').sort((a,b) => order.indexOf(b.table)-order.indexOf(a.table))) {
+        await assertSyncDeviceUnchanged(copy);
+        attemptedCloudWrite = true;
+        await applyLibrarySyncOperation(op,copy.userId);
+        writes++;
+      }
+    }
+    const tables = direction === 'upload' ? await fetchStableSyncCloud(copy.userId) : fresh;
+    requireLibrarySyncAccount(copy.userId);
+    const createdAt = new Date().toISOString();
+    const next = {format:LIBRARY_BACKUP_FORMAT,version:1,userId:copy.userId,createdAt,
+      libraryTimestamp:tables.user_settings[0]?.library_updated_at || createdAt,
+      lastSyncedAt:createdAt,syncBaseTables:JSON.parse(JSON.stringify(tables)),tables};
+    await commitOfflineLibrary(next,Number(copy.localRevision || 0),copy);
+    deviceLibrary = next;
+    renderDeviceLibraryStatus();
+    setLibrarySyncStatus(direction === 'upload'
+      ? 'Device changes sent to the cloud. The device copy now includes the cloud library. Reload the page to refresh the online views.'
+      : 'Device copy replaced with the cloud library. It is ready to open offline.');
+  } catch (error) {
+    setLibrarySyncStatus(`Sync stopped. ${attemptedCloudWrite ? `${writes} cloud requests confirmed; some cloud changes may already be saved. ` : ''}The device copy has not been marked synced. ${error.message} Safety copies, when saved, can be downloaded above.`,true);
+  } finally { deviceLibraryBusy = false; renderDeviceLibraryStatus(); }
+}
+
+async function downloadSyncSafetyCopy(kind) {
+  try {
+    const userId = String(supabaseSession?.user?.id || '');
+    if (!userId || !['device','cloud'].includes(kind)) throw new Error('Sign in to download a sync safety copy.');
+    const saved = await deviceLibraryRecord('get',null,`sync-safety:${userId}`);
+    const copy = saved?.[kind];
+    if (!validDeviceLibrary(copy) || copy.userId !== userId) throw new Error('No sync safety copy is saved for this account on this device.');
+    const url = URL.createObjectURL(new Blob([JSON.stringify(copy,null,2)],{type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url; link.download = `my-reading-tracker-${kind}-sync-safety-${saved.savedAt.slice(0,10)}.json`;
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  } catch (error) { setLibrarySyncStatus(error.message,true); }
 }
 
 function renderLibraryBackupTimestamps() {
@@ -8183,6 +8465,7 @@ async function confirmLibraryBackupRestore() {
     safetyLink.click();
     safetyLink.remove();
     setTimeout(() => URL.revokeObjectURL(safetyUrl), 1000);
+    const restoredEditionSelections = [];
     for (const table of LIBRARY_BACKUP_TABLES) {
       const rows = backup.tables[table] || [];
       for (const row of rows) {
@@ -8190,13 +8473,20 @@ async function confirmLibraryBackupRestore() {
           throw new Error(`Restore stopped because ${table} contains a record for another user.`);
         }
       }
-      const restoreRows = table === 'user_settings'
-        ? rows.map(({library_updated_at, ...row}) => row)
-        : rows;
+      const restoreRows = rows.map(row => {
+        if (table === 'user_settings') { const {library_updated_at,...rest} = row; return rest; }
+        if (table === 'book_collections') { const {id,...rest} = row; return rest; }
+        if (table === 'books') {
+          const {selected_edition_id,...rest} = row;
+          if (selected_edition_id) restoredEditionSelections.push({id:row.id,selected_edition_id});
+          return rest;
+        }
+        return row;
+      });
       for (let offset = 0; offset < restoreRows.length; offset += 250) {
         const batch = restoreRows.slice(offset, offset + 250);
         if (!batch.length) continue;
-        const conflict = table === 'user_settings' ? 'user_id' : 'id';
+        const conflict = table === 'user_settings' ? 'user_id' : table === 'book_collections' ? 'book_id,collection_id' : 'id';
         await supabaseTableRequest(table, {
           method:'POST',
           query:`?on_conflict=${conflict}`,
@@ -8205,6 +8495,7 @@ async function confirmLibraryBackupRestore() {
         });
       }
     }
+    for (const row of restoredEditionSelections) await patchBookRow(row.id,{selected_edition_id:row.selected_edition_id});
     const restoredAt = new Date().toISOString();
     try {
       localStorage.setItem(LIBRARY_CLOUD_LOADED_AT_KEY, restoredAt);
@@ -17995,7 +18286,7 @@ function closeAppDialog() {
 }
 
 function showAppDialog(title, message, actions) {
-  document.querySelector('#app-dialog .app-dialog-box')?.classList.remove('reading-goal-dialog','app-dialog-with-close');
+  document.querySelector('#app-dialog .app-dialog-box')?.classList.remove('reading-goal-dialog','app-dialog-with-close','library-sync-dialog');
   document.getElementById('app-dialog-title').textContent = title;
   document.getElementById('app-dialog-message').textContent = message;
   document.getElementById('app-dialog-actions').innerHTML = actions;
