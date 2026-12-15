@@ -6439,7 +6439,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.5';
+const SITE_VERSION = '2026.12.15.6';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -7945,8 +7945,8 @@ function renderDeviceLibraryStatus(message='') {
 async function saveDeviceLibrary() {
   if (deviceLibraryBusy || offlineMode || guestMode || !supabaseSession?.user?.id) return;
   if (deviceLibrary && deviceLibrary.userId !== String(supabaseSession.user.id) &&
-      !confirm('Replace the offline library saved for another account on this device?')) return;
-  if (deviceLibrary?.localDirty && !confirm(`This device has local edits saved ${formatLibraryCopyDate(deviceLibrary.localUpdatedAt)} that have not been synced. Download a device backup before replacing them. Replace the device library with the cloud copy?`)) return;
+      !await confirmDeviceAction('Replace Device Library?', 'Replace the offline library saved for another account on this device?', 'Replace Device Library')) return;
+  if (deviceLibrary?.localDirty && !await confirmDeviceAction('Replace Local Edits?', `This device has local edits saved ${formatLibraryCopyDate(deviceLibrary.localUpdatedAt)} that have not been synced. Download a device backup before replacing them. Replace the device library with the cloud copy?`, 'Replace Local Edits')) return;
   deviceLibraryBusy = true;
   const userId = String(supabaseSession.user.id);
   const previousCopy = deviceLibrary;
@@ -7972,7 +7972,7 @@ async function saveDeviceLibrary() {
 }
 
 async function removeDeviceLibrary() {
-  if (deviceLibraryBusy || !confirm(`Remove the offline library and its sync safety copies from this device? ${deviceLibrary?.localDirty ? 'Local edits have not been synced and will be lost. Download a device backup first. ' : ''}Your cloud library will be kept.`)) return;
+  if (deviceLibraryBusy || !await confirmDeviceAction('Remove Device Copies?', `Remove the offline library and its sync safety copies from this device? ${deviceLibrary?.localDirty ? 'Local edits have not been synced and will be lost. Download a device backup first. ' : ''}Your cloud library will be kept.`, 'Remove Device Copies')) return;
   try {
     const owner = deviceLibrary?.userId;
     const db = await new Promise((resolve,reject) => {
@@ -8073,6 +8073,24 @@ function formatLibraryCopyDate(value) {
 }
 
 let pendingLibrarySync = null;
+let pendingDeviceConfirmation = null;
+
+function confirmDeviceAction(title, message, confirmLabel) {
+  if (pendingDeviceConfirmation) return Promise.resolve(false);
+  return new Promise(resolve => {
+    showAppDialog(title,message,
+      `<button class="account-secondary" type="button" onclick="resolveDeviceConfirmation(false)">Cancel</button><button class="account-primary" type="button" onclick="resolveDeviceConfirmation(true)">${esc(confirmLabel)}</button>`);
+    pendingDeviceConfirmation = resolve;
+    document.querySelector('#app-dialog-actions .account-secondary')?.focus();
+  });
+}
+
+function resolveDeviceConfirmation(accepted) {
+  const resolve = pendingDeviceConfirmation;
+  pendingDeviceConfirmation = null;
+  closeAppDialog();
+  resolve?.(accepted);
+}
 
 function syncRowKey(table, row) {
   return table === 'book_collections' ? `${row.book_id}|${row.collection_id}` : String(row.id || '');
@@ -8226,9 +8244,9 @@ async function confirmLibrarySync(direction) {
   const pending = pendingLibrarySync;
   if (!pending || deviceLibraryBusy || !['upload','download'].includes(direction)) return;
   // This is the overwrite decision, separate from opening the comparison.
-  if (!confirm(direction === 'upload'
+  if (!await confirmDeviceAction('Confirm Library Sync', direction === 'upload'
     ? `Send ${pending.plan.operations.length} device changes to the cloud, including ${pending.plan.conflicts} conflicts? Confirmed device changes will overwrite those cloud fields and apply listed deletions. Safety copies will be kept. Avoid editing this account on other devices until sync finishes.`
-    : 'Replace this device library with the cloud library? Local edits will be removed from the active copy. A device safety copy will be kept.')) return;
+    : 'Replace this device library with the cloud library? Local edits will be removed from the active copy. A device safety copy will be kept.', direction === 'upload' ? 'Send Device Changes' : 'Replace Device Copy')) return;
   deviceLibraryBusy = true;
   renderDeviceLibraryStatus();
   pendingLibrarySync = null;
@@ -18281,6 +18299,11 @@ function bookEditorValue(id) {
 }
 
 function closeAppDialog() {
+  if (pendingDeviceConfirmation) {
+    const resolve = pendingDeviceConfirmation;
+    pendingDeviceConfirmation = null;
+    resolve(false);
+  }
   document.getElementById('app-dialog')?.classList.remove('open');
   document.querySelector('#app-dialog .app-dialog-box')?.classList.remove('reading-goal-dialog','app-dialog-with-close');
 }
