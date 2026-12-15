@@ -23,7 +23,22 @@ Run the generated fixture in a disposable copy of the Xcode project with a separ
 
 ## Safari
 
-Pending UI access: save an isolated library, close and reopen Safari, launch offline, edit a book and reading session, close and reopen again, and confirm both persisted. Reconnect, preview sync, verify dates/conflicts, cancel once, then test upload and download directions. Use a test account for live cloud writes.
+Start the isolated test server from the repository root:
+
+```sh
+python3 tests/apple-runtime/browser_server.py
+```
+
+Open `http://127.0.0.1:8765/` in Safari. The test-only toolbar connects a synthetic account, selects an offline launch, changes the simulated cloud title, inspects local storage, and opens the guest demo. Save the device copy through the app's actual Settings controls before selecting an offline launch.
+
+To simulate an unreachable origin without changing the Mac's network settings:
+
+```sh
+curl -X POST http://127.0.0.1:8765/fixture-control/offline
+curl -X POST http://127.0.0.1:8765/fixture-control/online
+```
+
+The offline control refuses the page and cloud responses; the service worker must provide the cached page. The control endpoints stay available solely to manage the fixture. Quit and reopen Safari between saving and checking persistence. Reconnect, preview sync, verify dates/conflicts, cancel once, then test both directions. A separate test account is needed to verify live Supabase writes.
 
 ## iPad Home Screen
 

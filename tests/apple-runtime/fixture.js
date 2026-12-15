@@ -57,6 +57,12 @@ window.runRuntimeTests = async () => {
       assert(copy.localDirty,'Offline edits not dirty');
       assert(copy.tables.books[0].title==='Runtime Offline Edit','Book editor did not persist');
       assert(copy.tables.reading_sessions.length===2,'Reading session did not persist');
+      const historyBefore=JSON.stringify(copy.tables.reading_sessions);
+      const edited=localBookByTitle('Runtime Offline Edit');
+      openBookEditor(edited.title,'',key);
+      document.getElementById('book-editor-genre').value='Mystery';
+      await saveBookEditor(edited.title,'',key);
+      assert(JSON.stringify((await deviceLibraryRecord('get')).tables.reading_sessions)===historyBefore,'Metadata-only book edits changed reading history');
       localStorage.setItem('mrt-runtime-phase','edited');
       report({pass:true,phase:'edited',checks:['IndexedDB commit','book editor','reading-history editor']});
     } else if(phase==='edited'){

@@ -2,11 +2,22 @@
 
 ## Safari
 
-Not completed. Safari UI access timed out, and Computer Use subsequently reported that permissions were not granted. No Safari persistence or sync result is claimed. macOS WKWebView testing below is separate from Safari application testing.
+Passed in the Safari application after Computer Use access was enabled, using the isolated localhost fixture:
+
+- Save a device snapshot through Settings.
+- Open it offline and save book notes, a reading session, and a title change through the real UI.
+- Quit Safari, make the fixture origin refuse page and cloud requests, reopen Safari, and load the cached page through its service worker.
+- Recover the offline notes and reading session after the browser restart.
+- Reconnect, change the fixture cloud title to create a conflict, inspect both timestamps and the conflict warning, cancel and reopen the preview, then confirm device-to-cloud upload.
+- Change the fixture cloud again and confirm cloud-to-device replacement.
+- Verify the sync button remains enabled after saving a device snapshot with the fix below.
+- Visually verify that the guest demo opens on Library with book covers; all 50 demo entries have selected Open Library cover IDs.
+
+Cloud requests in these UI checks used the localhost test backend, not the production Supabase account.
 
 ## iPad Home Screen
 
-Not completed. Computer Use permissions prevented interacting with Safari and Add to Home Screen. Physical iPad testing and verification of the shortcut's separate storage remain pending.
+Still not completed. Permissions were enabled and the iPad (A16) simulator eventually displayed its Home Screen and Safari. The simulator initially had a black display; restart and CoreSimulator service recovery were attempted. Its input API then repeatedly failed with `AXError.cannotComplete`, and a direct simulator test-URL launch timed out. No Home Screen installation, persistence, or storage-isolation result is claimed. This is now a simulator responsiveness/input blocker rather than the earlier permission blocker. Physical iPad testing also remains pending.
 
 ## iOS WKWebView
 
@@ -31,6 +42,10 @@ Reproduced the old reload failure with `loadHTMLString` and a directory base URL
 - Load the bundled native page through its file URL so reload and offline-to-sign-in transitions work.
 - Use app-rendered overwrite confirmations, avoiding dependence on native JavaScript confirm-panel support.
 - Keep the native wrapper under version control and synchronize it with the separate Xcode project.
+- Re-enable the manual sync button after a device snapshot finishes saving.
+- Preserve reading-session notes/dates when changing unrelated book metadata, and target the session represented by the editor when reading fields are changed.
+- Preserve session notes when saving a reading status.
+- Add covers for all 50 guest books and start the guest demo on the Library tab.
 - JavaScript syntax validation, offline editing/sync regression checks, and the production iPhone 16e simulator build passed.
 - Main, website, and Xcode HTML copies match. The website service worker matches the repository copy.
 

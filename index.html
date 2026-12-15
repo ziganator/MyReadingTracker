@@ -6439,7 +6439,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.6';
+const SITE_VERSION = '2026.12.15.7';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -7967,7 +7967,7 @@ async function saveDeviceLibrary() {
     renderDeviceLibraryStatus(`Device copy was not saved. ${error.message} The previous copy was kept.`);
   } finally {
     deviceLibraryBusy = false;
-    document.querySelectorAll('[data-device-save], [data-device-remove], [data-offline-launch]').forEach(button => button.disabled = false);
+    document.querySelectorAll('[data-device-save], [data-device-remove], [data-device-sync], [data-offline-launch]').forEach(button => button.disabled = false);
   }
 }
 
@@ -13374,6 +13374,7 @@ function databaseBookToLocal(book) {
     times_read: normalizedTimesRead(book.times_read) ??
       (sessions.filter(item => libraryBookStatus({status:item.status}) === 'Read').length || null),
     reading_sessions: sessions,
+    _book_reading_session_id: session.id || '',
     start: startedDate,
     end: isPaused ? '' : finishedDate,
     days: isPaused ? null : dayCount,
@@ -17950,8 +17951,9 @@ async function saveBookDetailStatus(bookKey='', source='') {
       ...(nextTimesRead !== (book.times_read || null) ? {times_read: nextTimesRead} : {})
     });
     if (!['TBR', 'Wishlist'].includes(status)) {
+      const targetSessionId = book._reading_session_id || book._book_reading_session_id || '';
       const sessions = await supabaseTableRequest('reading_sessions', {
-        query: `?select=id&book_id=eq.${encodeURIComponent(book.database_id)}&order=created_at.desc&limit=1`
+        query: `?select=id,notes&book_id=eq.${encodeURIComponent(book.database_id)}${targetSessionId ? `&id=eq.${encodeURIComponent(targetSessionId)}` : ''}&order=created_at.desc&limit=1`
       });
       const yearRead = status === 'Paused' ? null : (finished ? Number(finished.slice(0, 4)) : (book.year_read || null));
       const sessionBody = {
@@ -17962,7 +17964,7 @@ async function saveBookDetailStatus(bookKey='', source='') {
         year_read: status === 'Paused' ? null : yearRead,
         rating: status === 'Paused' || isDNFStatusValue(status) ? null : (status === 'Read' ? rating : (Number(book.rating) || null)),
         status: status === 'DNF' ? 'DNF' : status,
-        notes: book.thoughts || null
+        notes: sessions[0]?.notes || null
       };
       if (sessions.length) {
         await saveReadingSessions({method:'PATCH', query:`?id=eq.${encodeURIComponent(sessions[0].id)}`, body:sessionBody, prefer:'return=minimal'});
@@ -18884,10 +18886,14 @@ async function saveBookEditor(originalTitle, source='', key='') {
     await setBookRereadMembership(databaseId, Boolean(document.getElementById('book-editor-reread')?.checked));
     const chosenCollectionIds=checkedCollectionIds('book-editor-collections');
     await replaceBookCollectionMemberships(databaseId,chosenCollectionIds);
-    const sessions = await supabaseTableRequest('reading_sessions', {
-      query: `?select=id&book_id=eq.${encodeURIComponent(databaseId)}&order=created_at.desc&limit=1`
-    });
-    if (!['TBR', 'Wishlist'].includes(statusValue)) {
+    const readingFieldsChanged = changedText(statusValue, libraryBookStatus(original)) ||
+      changedText(started, original.start) || changedText(finished, original.end) ||
+      changedValue(updated.year_read, original.year_read) || changedValue(updated.rating, original.rating);
+    if (!['TBR', 'Wishlist'].includes(statusValue) && readingFieldsChanged) {
+      const targetSessionId = original._reading_session_id || original._book_reading_session_id || '';
+      const sessions = await supabaseTableRequest('reading_sessions', {
+        query: `?select=id,notes&book_id=eq.${encodeURIComponent(databaseId)}${targetSessionId ? `&id=eq.${encodeURIComponent(targetSessionId)}` : ''}&order=created_at.desc&limit=1`
+      });
       const sessionBody = {
         user_id: supabaseSession.user.id,
         book_id: databaseId,
@@ -18897,7 +18903,7 @@ async function saveBookEditor(originalTitle, source='', key='') {
         year_read: statusValue === 'Paused' ? null : (updated.year_read || null),
         rating: statusValue === 'Paused' || isDNFStatusValue(statusValue) ? null : updated.rating,
         status: statusValue === 'DNF' ? 'DNF' : statusValue,
-        notes: updated.thoughts || null
+        notes: sessions[0]?.notes || null
       };
       if (sessions.length) {
         const savedSessions = await saveReadingSessions({
@@ -22995,58 +23001,58 @@ async function startTracker() {
 
 function buildGuestDemoData() {
   const classics = [
-    ['Pride and Prejudice','Jane Austen',1813,'Classic Romance',''],
-    ['Sense and Sensibility','Jane Austen',1811,'Classic Romance',''],
-    ['Emma','Jane Austen',1815,'Classic Romance',''],
-    ['Persuasion','Jane Austen',1817,'Classic Romance',''],
-    ['Mansfield Park','Jane Austen',1814,'Classic Romance',''],
-    ['Northanger Abbey','Jane Austen',1817,'Gothic',''],
-    ['Jane Eyre','Charlotte Bronte',1847,'Gothic',''],
-    ['Wuthering Heights','Emily Bronte',1847,'Gothic',''],
-    ['The Tenant of Wildfell Hall','Anne Bronte',1848,'Classic Fiction',''],
-    ['Great Expectations','Charles Dickens',1861,'Classic Fiction',''],
-    ['A Tale of Two Cities','Charles Dickens',1859,'Historical Fiction',''],
-    ['David Copperfield','Charles Dickens',1850,'Classic Fiction',''],
-    ['Bleak House','Charles Dickens',1853,'Classic Fiction',''],
-    ['Oliver Twist','Charles Dickens',1838,'Classic Fiction',''],
-    ['Middlemarch','George Eliot',1871,'Classic Fiction',''],
-    ['The Mill on the Floss','George Eliot',1860,'Classic Fiction',''],
-    ['Frankenstein','Mary Shelley',1818,'Horror',''],
-    ['Dracula','Bram Stoker',1897,'Horror',''],
-    ['The Picture of Dorian Gray','Oscar Wilde',1890,'Gothic',''],
-    ['The Strange Case of Dr Jekyll and Mr Hyde','Robert Louis Stevenson',1886,'Horror',''],
-    ['Treasure Island','Robert Louis Stevenson',1883,'Adventure',''],
-    ['The Count of Monte Cristo','Alexandre Dumas',1844,'Adventure',''],
-    ['The Three Musketeers','Alexandre Dumas',1844,'Adventure','The d’Artagnan Romances'],
-    ['Les Miserables','Victor Hugo',1862,'Historical Fiction',''],
-    ['The Hunchback of Notre-Dame','Victor Hugo',1831,'Historical Fiction',''],
-    ['Moby-Dick','Herman Melville',1851,'Adventure',''],
-    ['Little Women','Louisa May Alcott',1868,'Classic Fiction','Little Women'],
-    ['Little Men','Louisa May Alcott',1871,'Classic Fiction','Little Women'],
-    ['Jo’s Boys','Louisa May Alcott',1886,'Classic Fiction','Little Women'],
-    ['The Adventures of Tom Sawyer','Mark Twain',1876,'Adventure','Tom Sawyer and Huckleberry Finn'],
-    ['Adventures of Huckleberry Finn','Mark Twain',1884,'Adventure','Tom Sawyer and Huckleberry Finn'],
-    ['The Age of Innocence','Edith Wharton',1920,'Classic Fiction',''],
-    ['The Great Gatsby','F. Scott Fitzgerald',1925,'Classic Fiction',''],
-    ['The Sun Also Rises','Ernest Hemingway',1926,'Classic Fiction',''],
-    ['A Farewell to Arms','Ernest Hemingway',1929,'Historical Fiction',''],
-    ['The Grapes of Wrath','John Steinbeck',1939,'Historical Fiction',''],
-    ['Of Mice and Men','John Steinbeck',1937,'Classic Fiction',''],
-    ['East of Eden','John Steinbeck',1952,'Classic Fiction',''],
-    ['To Kill a Mockingbird','Harper Lee',1960,'Classic Fiction',''],
-    ['1984','George Orwell',1949,'Science Fiction',''],
-    ['Animal Farm','George Orwell',1945,'Satire',''],
-    ['Brave New World','Aldous Huxley',1932,'Science Fiction',''],
-    ['Fahrenheit 451','Ray Bradbury',1953,'Science Fiction',''],
-    ['The Hobbit','J.R.R. Tolkien',1937,'Fantasy','Middle-earth'],
-    ['The Fellowship of the Ring','J.R.R. Tolkien',1954,'Fantasy','The Lord of the Rings'],
-    ['The Two Towers','J.R.R. Tolkien',1954,'Fantasy','The Lord of the Rings'],
-    ['The Return of the King','J.R.R. Tolkien',1955,'Fantasy','The Lord of the Rings'],
-    ['The Wonderful Wizard of Oz','L. Frank Baum',1900,'Fantasy','Oz'],
-    ['Alice’s Adventures in Wonderland','Lewis Carroll',1865,'Fantasy','Alice'],
-    ['Through the Looking-Glass','Lewis Carroll',1871,'Fantasy','Alice']
+    ['Pride and Prejudice','Jane Austen',1813,'Classic Romance','',14348537],
+    ['Sense and Sensibility','Jane Austen',1811,'Classic Romance','',9278292],
+    ['Emma','Jane Austen',1815,'Classic Romance','',9278312],
+    ['Persuasion','Jane Austen',1817,'Classic Romance','',12824691],
+    ['Mansfield Park','Jane Austen',1814,'Classic Romance','',14618737],
+    ['Northanger Abbey','Jane Austen',1817,'Gothic','',12567961],
+    ['Jane Eyre','Charlotte Bronte',1847,'Gothic','',8235363],
+    ['Wuthering Heights','Emily Bronte',1847,'Gothic','',12818862],
+    ['The Tenant of Wildfell Hall','Anne Bronte',1848,'Classic Fiction','',1023552],
+    ['Great Expectations','Charles Dickens',1861,'Classic Fiction','',13322313],
+    ['A Tale of Two Cities','Charles Dickens',1859,'Historical Fiction','',13301713],
+    ['David Copperfield','Charles Dickens',1850,'Classic Fiction','',1048892],
+    ['Bleak House','Charles Dickens',1853,'Classic Fiction','',9279273],
+    ['Oliver Twist','Charles Dickens',1838,'Classic Fiction','',13300802],
+    ['Middlemarch','George Eliot',1871,'Classic Fiction','',252882],
+    ['The Mill on the Floss','George Eliot',1860,'Classic Fiction','',8236884],
+    ['Frankenstein','Mary Shelley',1818,'Horror','',12356249],
+    ['Dracula','Bram Stoker',1897,'Horror','',12216503],
+    ['The Picture of Dorian Gray','Oscar Wilde',1890,'Gothic','',14314858],
+    ['The Strange Case of Dr Jekyll and Mr Hyde','Robert Louis Stevenson',1886,'Horror','',295773],
+    ['Treasure Island','Robert Louis Stevenson',1883,'Adventure','',13859660],
+    ['The Count of Monte Cristo','Alexandre Dumas',1844,'Adventure','',8851690],
+    ['The Three Musketeers','Alexandre Dumas',1844,'Adventure','The d’Artagnan Romances',15079464],
+    ['Les Miserables','Victor Hugo',1862,'Historical Fiction','',12721865],
+    ['The Hunchback of Notre-Dame','Victor Hugo',1831,'Historical Fiction','',8015311],
+    ['Moby-Dick','Herman Melville',1851,'Adventure','',10544254],
+    ['Little Women','Louisa May Alcott',1868,'Classic Fiction','Little Women',8775559],
+    ['Little Men','Louisa May Alcott',1871,'Classic Fiction','Little Women',8043576],
+    ['Jo’s Boys','Louisa May Alcott',1886,'Classic Fiction','Little Women',13166184],
+    ['The Adventures of Tom Sawyer','Mark Twain',1876,'Adventure','Tom Sawyer and Huckleberry Finn',12043351],
+    ['Adventures of Huckleberry Finn','Mark Twain',1884,'Adventure','Tom Sawyer and Huckleberry Finn',8157718],
+    ['The Age of Innocence','Edith Wharton',1920,'Classic Fiction','',11196262],
+    ['The Great Gatsby','F. Scott Fitzgerald',1925,'Classic Fiction','',10590366],
+    ['The Sun Also Rises','Ernest Hemingway',1926,'Classic Fiction','',78741],
+    ['A Farewell to Arms','Ernest Hemingway',1929,'Historical Fiction','',7226599],
+    ['The Grapes of Wrath','John Steinbeck',1939,'Historical Fiction','',12715902],
+    ['Of Mice and Men','John Steinbeck',1937,'Classic Fiction','',14319003],
+    ['East of Eden','John Steinbeck',1952,'Classic Fiction','',11386937],
+    ['To Kill a Mockingbird','Harper Lee',1960,'Classic Fiction','',14351077],
+    ['1984','George Orwell',1949,'Science Fiction','',9267242],
+    ['Animal Farm','George Orwell',1945,'Satire','',11261770],
+    ['Brave New World','Aldous Huxley',1932,'Science Fiction','',8231823],
+    ['Fahrenheit 451','Ray Bradbury',1953,'Science Fiction','',12993656],
+    ['The Hobbit','J.R.R. Tolkien',1937,'Fantasy','Middle-earth',14627509],
+    ['The Fellowship of the Ring','J.R.R. Tolkien',1954,'Fantasy','The Lord of the Rings',14627060],
+    ['The Two Towers','J.R.R. Tolkien',1954,'Fantasy','The Lord of the Rings',14627564],
+    ['The Return of the King','J.R.R. Tolkien',1955,'Fantasy','The Lord of the Rings',14627062],
+    ['The Wonderful Wizard of Oz','L. Frank Baum',1900,'Fantasy','Oz',552443],
+    ['Alice’s Adventures in Wonderland','Lewis Carroll',1865,'Fantasy','Alice',10527843],
+    ['Through the Looking-Glass','Lewis Carroll',1871,'Fantasy','Alice',11272464]
   ];
-  const books = classics.map(([title, author, year, genre, series], index) => {
+  const books = classics.map(([title, author, year, genre, series, coverId], index) => {
     const status = index === 33 ? 'Currently Reading'
       : index < 34 ? 'Read'
       : index < 47 ? 'TBR'
@@ -23070,7 +23076,7 @@ function buildGuestDemoData() {
       times_read: status === 'Read' ? 1 : null,
       category: genre,
       isbn: '',
-      cover_url: ''
+      cover_url: `https://covers.openlibrary.org/b/id/${coverId}-M.jpg?default=false`
     };
   });
   DATA.books = books.filter(book => !['TBR', 'Wishlist'].includes(book.status));
@@ -23142,6 +23148,7 @@ async function startGuestDemo() {
   buildTBR();
   buildAuthors();
   buildPicker();
+  history.replaceState(appHistoryState(), '', '#books');
   applyHashRoute();
   setTimeout(applyHashRoute, 100);
 }
