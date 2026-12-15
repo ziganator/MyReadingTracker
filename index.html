@@ -6439,7 +6439,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.7';
+const SITE_VERSION = '2026.12.15.8';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -23022,7 +23022,7 @@ function buildGuestDemoData() {
     ['The Picture of Dorian Gray','Oscar Wilde',1890,'Gothic','',14314858],
     ['The Strange Case of Dr Jekyll and Mr Hyde','Robert Louis Stevenson',1886,'Horror','',295773],
     ['Treasure Island','Robert Louis Stevenson',1883,'Adventure','',13859660],
-    ['The Count of Monte Cristo','Alexandre Dumas',1844,'Adventure','',8851690],
+    ['The Count of Monte Cristo','Alexandre Dumas',1844,'Adventure','','https://images.penguinrandomhouse.com/cover/9780451529701'],
     ['The Three Musketeers','Alexandre Dumas',1844,'Adventure','The d’Artagnan Romances',15079464],
     ['Les Miserables','Victor Hugo',1862,'Historical Fiction','',12721865],
     ['The Hunchback of Notre-Dame','Victor Hugo',1831,'Historical Fiction','',8015311],
@@ -23052,7 +23052,7 @@ function buildGuestDemoData() {
     ['Alice’s Adventures in Wonderland','Lewis Carroll',1865,'Fantasy','Alice',10527843],
     ['Through the Looking-Glass','Lewis Carroll',1871,'Fantasy','Alice',11272464]
   ];
-  const books = classics.map(([title, author, year, genre, series, coverId], index) => {
+  const books = classics.map(([title, author, year, genre, series, cover], index) => {
     const status = index === 33 ? 'Currently Reading'
       : index < 34 ? 'Read'
       : index < 47 ? 'TBR'
@@ -23076,7 +23076,7 @@ function buildGuestDemoData() {
       times_read: status === 'Read' ? 1 : null,
       category: genre,
       isbn: '',
-      cover_url: `https://covers.openlibrary.org/b/id/${coverId}-M.jpg?default=false`
+      cover_url: typeof cover === 'string' ? cover : `https://covers.openlibrary.org/b/id/${cover}-M.jpg?default=false`
     };
   });
   DATA.books = books.filter(book => !['TBR', 'Wishlist'].includes(book.status));
