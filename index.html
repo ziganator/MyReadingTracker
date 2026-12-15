@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Reading Tracker</title>
+<style>
+.offline-library-banner { position:sticky; top:0; z-index:10000; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:0.6rem; padding:0.65rem 1rem; background:#283b38; color:#fff; font:0.85rem system-ui; }
+[hidden] { display:none !important; }
+</style>
 <link rel="icon" type="image/png" href="assets/mrt-app-icon-20260812.png">
 <link rel="apple-touch-icon" href="assets/mrt-app-icon-20260812.png">
 <script>
@@ -6161,9 +6165,20 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
         <button class="account-primary" type="submit">Sign In</button>
         <button class="account-secondary" type="button" onclick="createAccount()">Create Account</button>
         <button class="account-secondary" type="button" onclick="startGuestDemo()">Explore Guest Library</button>
+        <button class="account-secondary" type="button" data-offline-launch hidden onclick="startOfflineLibrary()">Open Offline Library</button>
+        <button class="account-secondary" type="button" data-device-remove hidden onclick="removeDeviceLibrary()">Remove Device Copy</button>
         <button class="account-secondary account-cancel" type="button" onclick="hideAccountPanel()">Cancel</button>
       </div>
     </form>
+    <p data-device-library-status aria-live="polite"></p>
+    <div id="account-offline" hidden>
+      <h2>Offline Library</h2>
+      <p>You are browsing the library saved on this device. Editing, social features, and Book Clubs require a cloud connection.</p>
+      <div class="account-actions">
+        <button class="account-primary" type="button" onclick="exitOfflineLibrary()">Return To Sign In</button>
+        <button class="account-secondary" type="button" onclick="hideAccountPanel()">Close</button>
+      </div>
+    </div>
     <div id="account-signed-in" style="display:none">
       <div class="account-settings-toolbar">
         <h2>Settings</h2>
@@ -6276,6 +6291,12 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
         </section>
         <section class="account-settings-section library-backup-section">
           <strong>Library Backup</strong>
+          <p>Save a private offline library in this browser or app. Anyone using this device can open it without signing in. Safari, Home Screen shortcuts, and the iOS app keep separate copies. Covers may require a connection.</p>
+          <div class="account-actions">
+            <button class="account-primary" type="button" data-device-save onclick="saveDeviceLibrary()">Save Library On This Device</button>
+            <button class="account-secondary" type="button" data-offline-launch hidden onclick="startOfflineLibrary()">Open Offline Library</button>
+            <button class="account-secondary" type="button" data-device-remove hidden onclick="removeDeviceLibrary()">Remove Device Copy</button>
+          </div>
           <p>Save a dated copy of your library to this device, then use it to restore library records to this same account. Backups are private JSON files.</p>
           <p id="library-cloud-timestamp" class="library-backup-date" aria-live="polite"></p>
           <input id="library-backup-file" type="file" accept=".json,application/json" hidden onchange="importLibraryBackup(this.files?.[0])">
@@ -6400,7 +6421,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.2';
+const SITE_VERSION = '2026.12.15.3';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -6418,6 +6439,23 @@ const DEFAULT_LANGUAGE_CLEANUP_VERSION = 'english-2026-07-17';
 const PAGE_COUNT_SYNC_VERSION = 'isbn-pages-pagination-2026-07-18';
 let supabaseSession = null;
 let guestMode = false;
+let offlineMode = false;
+let deviceLibrary = null;
+let deviceLibraryBusy = false;
+const cloudFetch = window.fetch.bind(window);
+window.fetch = (...args) => offlineMode
+  ? Promise.reject(new Error('This library is offline and read-only. Return to sign in to connect.'))
+  : cloudFetch(...args);
+document.addEventListener('click', event => {
+  if (!offlineMode) return;
+  const control = event.target.closest('[onclick]');
+  const action = control?.getAttribute('onclick') || '';
+  if (/(?:save|delete|remove|import|export|addBook|openBookEditor|openReadingSessionEditor|openStoryEditor|startGuestDemo|social|book.?club|openCollectionManager|signOutAccount)/i.test(action)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    alert('Offline Library is read-only. Return to sign in to edit your library or use online features.');
+  }
+}, true);
 let trackerStarted = false;
 let readingChallenges = [];
 let readingChallengeWins = [];
@@ -7237,6 +7275,7 @@ function updateSiteTitle() {
 }
 
 function updateAccountUI() {
+  if (offlineMode) queueMicrotask(() => renderDeviceLibraryStatus());
   updateSiteVersionUI();
   const signedIn = Boolean(supabaseSession?.access_token && supabaseSession?.user);
   const signedOutView = document.getElementById('account-signed-out');
@@ -7291,6 +7330,7 @@ function showLoginGate(message='') {
   document.getElementById('account-panel')?.classList.add('open');
   setAccountStatus(message);
   updateAccountUI();
+  renderDeviceLibraryStatus();
 }
 
 function unlockTracker() {
@@ -7656,6 +7696,7 @@ async function refreshSupabaseAccessToken() {
 }
 
 async function supabaseTableRequest(table, {method='GET', query='', body=null, prefer='', retry=true}={}) {
+  if (offlineMode) throw new Error('Offline library is read-only. Return to sign in to use the cloud.');
   if (!supabaseSession?.access_token) throw new Error('Sign in before importing.');
   const response = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
     method,
@@ -7678,6 +7719,157 @@ async function supabaseTableRequest(table, {method='GET', query='', body=null, p
 }
 
 let pendingLibraryBackupRestore = null;
+
+// A single atomic record keeps the last complete copy if saving fails.
+async function deviceLibraryRecord(operation, value) {
+  const db = await new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error('Device storage is unavailable in this browser.'));
+    const request = indexedDB.open('reading-tracker-library', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('copies');
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('Close other tracker tabs, then try again.'));
+    request.onsuccess = () => resolve(request.result);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('copies', operation === 'get' ? 'readonly' : 'readwrite');
+      const store = tx.objectStore('copies');
+      const request = operation === 'put' ? store.put(value, 'library')
+        : operation === 'delete' ? store.delete('library') : store.get('library');
+      tx.oncomplete = () => resolve(request.result || null);
+      tx.onabort = () => reject(tx.error || new Error('Device storage could not be updated.'));
+      tx.onerror = () => reject(tx.error || new Error('Device storage could not be read.'));
+    });
+  } finally { db.close(); }
+}
+
+function validDeviceLibrary(copy) {
+  return copy?.format === LIBRARY_BACKUP_FORMAT && copy.version === 1 && copy.userId &&
+    Number.isFinite(Date.parse(copy.createdAt)) &&
+    LIBRARY_BACKUP_TABLES.every(table => Array.isArray(copy.tables?.[table]));
+}
+
+function renderDeviceLibraryStatus(message='') {
+  const available = validDeviceLibrary(deviceLibrary);
+  const sameAccount = !supabaseSession?.user?.id || deviceLibrary?.userId === String(supabaseSession.user.id);
+  document.querySelectorAll('[data-offline-launch]').forEach(button => {
+    button.hidden = !available || !sameAccount || offlineMode;
+    button.disabled = deviceLibraryBusy;
+  });
+  document.querySelectorAll('[data-device-save]').forEach(button => button.disabled = deviceLibraryBusy || offlineMode);
+  document.querySelectorAll('[data-device-remove]').forEach(button => {
+    button.hidden = !available;
+    button.disabled = deviceLibraryBusy;
+  });
+  document.querySelectorAll('[data-device-library-status]').forEach(label => {
+    label.textContent = message || (available
+      ? `Device library saved ${formatLibraryCopyDate(deviceLibrary.createdAt)} (${deviceLibrary.tables.books.length} books). ${sameAccount ? 'Available for offline browsing.' : 'Saved for another account.'}`
+      : 'No offline library saved on this device. Sign in and use Save Library On This Device in Settings.');
+  });
+  document.getElementById('account-offline').hidden = !offlineMode;
+  if (offlineMode) {
+    document.getElementById('account-guest').style.display = 'none';
+    document.getElementById('account-signed-out').style.display = 'none';
+  }
+}
+
+async function saveDeviceLibrary() {
+  if (deviceLibraryBusy || offlineMode || guestMode || !supabaseSession?.user?.id) return;
+  if (deviceLibrary && deviceLibrary.userId !== String(supabaseSession.user.id) &&
+      !confirm('Replace the offline library saved for another account on this device?')) return;
+  deviceLibraryBusy = true;
+  const userId = String(supabaseSession.user.id);
+  renderDeviceLibraryStatus('Saving a complete library on this device…');
+  try {
+    const tables = await fetchLibraryBackupTables();
+    if (String(supabaseSession?.user?.id) !== userId || offlineMode) throw new Error('Account changed. Device copy was not replaced.');
+    const createdAt = new Date().toISOString();
+    const copy = {format: LIBRARY_BACKUP_FORMAT, version: 1, userId, createdAt,
+      libraryTimestamp: tables.user_settings[0]?.library_updated_at || createdAt, tables};
+    await deviceLibraryRecord('put', copy);
+    deviceLibrary = copy;
+    // Persistence is a best-effort request; IndexedDB can still be cleared by the user.
+    navigator.storage?.persist?.().catch(() => {});
+    renderDeviceLibraryStatus();
+  } catch (error) {
+    renderDeviceLibraryStatus(`Device copy was not saved. ${error.message} The previous copy was kept.`);
+  } finally {
+    deviceLibraryBusy = false;
+    document.querySelectorAll('[data-device-save], [data-device-remove], [data-offline-launch]').forEach(button => button.disabled = false);
+  }
+}
+
+async function removeDeviceLibrary() {
+  if (deviceLibraryBusy || !confirm('Remove the offline library from this device? Your cloud library will be kept.')) return;
+  try {
+    await deviceLibraryRecord('delete');
+    deviceLibrary = null;
+    renderDeviceLibraryStatus();
+  } catch (error) { renderDeviceLibraryStatus(`Could not remove the device copy. ${error.message}`); }
+}
+
+function exitOfflineLibrary() {
+  // A fresh page also clears all in-memory library and account state.
+  try { sessionStorage.setItem('reading-tracker-offline-exit', '1'); } catch (_) {}
+  window.location.reload();
+}
+
+async function startOfflineLibrary() {
+  if (deviceLibraryBusy) return;
+  try {
+    const copy = await deviceLibraryRecord('get');
+    if (!validDeviceLibrary(copy)) throw new Error('No complete device library is available.');
+    if (supabaseSession?.user?.id && copy.userId !== String(supabaseSession.user.id)) throw new Error('This device copy belongs to another account. Sign out first.');
+    // Reload before switching an already running cloud library so pending cloud tasks
+    // cannot merge results into the offline view.
+    if (trackerStarted && !offlineMode) {
+      sessionStorage.setItem('reading-tracker-open-offline', '1');
+      window.location.reload();
+      return;
+    }
+    deviceLibrary = copy;
+    offlineMode = true;
+    guestMode = true; // Existing guest presentation hides editing controls.
+    supabaseSession = null;
+    trackerStarted = true;
+    const tables = copy.tables;
+    Object.keys(DATA).forEach(key => { if (Array.isArray(DATA[key])) DATA[key] = []; });
+    tables.books.forEach(book => mergeDatabaseBook(databaseBookToLocal({...book,
+      authors: tables.authors.find(author => author.id === book.author_id),
+      series: tables.series.find(series => series.id === book.series_id),
+      editions: tables.editions.filter(row => row.book_id === book.id),
+      reading_sessions: tables.reading_sessions.filter(row => row.book_id === book.id),
+      short_stories: tables.short_stories.filter(row => row.book_id === book.id)
+    })));
+    databaseSeriesRecords = new Map();
+    tables.series.forEach(cacheDatabaseSeriesRecord);
+    libraryCollections = tables.collections;
+    bookCollectionMemberships = new Map();
+    tables.book_collections.forEach(row => {
+      if (!bookCollectionMemberships.has(row.book_id)) bookCollectionMemberships.set(row.book_id, new Set());
+      bookCollectionMemberships.get(row.book_id).add(row.collection_id);
+    });
+    readingChallenges = tables.reading_challenges;
+    readingChallengeWins = tables.reading_challenge_wins;
+    customGenreColors = tables.user_settings[0]?.genre_colors || {};
+    userRatingScale = normalizeRatingScale(tables.user_settings[0]?.rating_scale);
+    pickerCategoryPreferences = normalizedPickerPreferences(tables.user_settings[0]?.picker_categories || []);
+    rebuildReadYearBuckets();
+    rebuildSeriesFromLibraryBooks();
+    rebuildRereadPool();
+    unlockTracker();
+    updateAccountUI();
+    renderDeviceLibraryStatus();
+    document.getElementById('loading-overlay').style.display = 'none';
+    const banner = document.createElement('div');
+    banner.className = 'offline-library-banner';
+    banner.innerHTML = `<span>Offline Library · Read Only · Saved ${esc(formatLibraryCopyDate(copy.createdAt))}</span><button class="account-secondary" type="button" onclick="exitOfflineLibrary()">Return To Sign In</button>`;
+    document.body.prepend(banner);
+    buildHeaderStats(); buildNav(); buildLogDetail(); buildBooks(); buildSeries();
+    buildTBR(); buildAuthors(); buildPicker();
+    applyHashRoute();
+  } catch (error) { renderDeviceLibraryStatus(error.message); }
+}
 
 function formatLibraryCopyDate(value) {
   const date = value ? new Date(value) : null;
@@ -9867,7 +10059,8 @@ function buildNav() {
   const mobilePrimary = new Set(['books', 'log-detail', 'social', 'stats']);
   const nativeLabels = {'log-detail':'Log', stats:'Stats', books:'Library', social:'Social'};
   const hiddenInMinimalistMode = new Set(['stats','social','club-hub','picker']);
-  const visibleTabs = minimalistMode ? tabs.filter(([id]) => !hiddenInMinimalistMode.has(id)) : tabs;
+  const availableTabs = offlineMode ? tabs.filter(([id]) => !['social','club-hub','search'].includes(id)) : tabs;
+  const visibleTabs = minimalistMode ? availableTabs.filter(([id]) => !hiddenInMinimalistMode.has(id)) : availableTabs;
   document.getElementById('mainNav').innerHTML = visibleTabs.map(([id,label]) =>
     `<button onclick="switchTab('${id}')" id="nav-${id}" class="${mobilePrimary.has(id) ? 'nav-mobile-primary' : 'nav-mobile-secondary'}" type="button" aria-label="${esc(label)}"><span class="nav-label-full">${esc(label)}</span><span class="nav-label-native">${esc(nativeLabels[id] || label)}</span></button>`
   ).join('') + `<button onclick="openMobileNavigationMenu()" id="nav-more" class="nav-mobile-more" type="button"><span class="nav-label-full">More</span><span class="nav-label-native">More</span></button>`;
@@ -9876,7 +10069,7 @@ function buildNav() {
 function openMobileNavigationMenu() {
   const tabs = [
     ['search', 'Online Lookup'], ['series', 'Series'], ['club-hub', 'Club Hub'], ['picker', 'Picker']
-  ].filter(([id]) => !(minimalistMode && ['club-hub','picker'].includes(id)));
+  ].filter(([id]) => !(minimalistMode && ['club-hub','picker'].includes(id)) && !(offlineMode && ['search','club-hub'].includes(id)));
   showAppDialog('More', 'More places in your reading tracker.', tabs.map(([id, label]) =>
     `<button class="account-secondary" type="button" onclick="closeAppDialog();switchTab(${jsArg(id)})">${esc(label)}</button>`
   ).join(''));
@@ -10078,6 +10271,7 @@ function pageContentTop(panel) {
 }
 
 function showTab(id, scrollMode='preserve') {
+  if (offlineMode && ['social','club-hub','clubs','search'].includes(id)) id = 'books';
   if (id === 'quick-check' && !isSiteAdmin()) {
     history.replaceState(appHistoryState(), '', '#books');
     id = 'books';
@@ -11551,6 +11745,7 @@ function buildReadingGoalsPage() {
 }
 
 async function loadAndBuildReadingGoals() {
+  if (offlineMode) { buildReadingGoalsPage(); return; }
   const userId = supabaseSession?.user?.id || '';
   readingGoalsLoadError = '';
   if (guestMode || !userId || !supabaseSession?.access_token) {
@@ -22476,6 +22671,33 @@ async function startGuestDemo() {
 }
 
 async function init() {
+  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register('./offline-worker.js').catch(error => console.info('Offline page cache unavailable:', error.message));
+  }
+  try {
+    deviceLibrary = await deviceLibraryRecord('get');
+    renderDeviceLibraryStatus();
+  } catch (error) { renderDeviceLibraryStatus(`Device storage unavailable. ${error.message}`); }
+  let requestedOffline = false;
+  try {
+    requestedOffline = sessionStorage.getItem('reading-tracker-open-offline') === '1';
+    sessionStorage.removeItem('reading-tracker-open-offline');
+  } catch (_) {}
+  if (requestedOffline && validDeviceLibrary(deviceLibrary)) {
+    await startOfflineLibrary();
+    return;
+  }
+  try {
+    if (sessionStorage.getItem('reading-tracker-offline-exit') === '1') {
+      sessionStorage.removeItem('reading-tracker-offline-exit');
+      showLoginGate('Sign in to connect to your cloud library, or open the saved offline library.');
+      return;
+    }
+  } catch (_) {}
+  if (!navigator.onLine && validDeviceLibrary(deviceLibrary)) {
+    showLoginGate('You are offline. Open the library saved on this device to browse.');
+    return;
+  }
   try {
     if (localStorage.getItem(GUEST_SESSION_KEY) === '1') {
       await startGuestDemo();
