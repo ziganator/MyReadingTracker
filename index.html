@@ -6160,66 +6160,41 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     background:#302052; color:#fbf6ff;
   }
   .reading-recap-entry h3 { margin:0; color:inherit; font-size:1.15rem; }
-  .reading-recap-entry button, #reading-recap button {
+  .reading-recap-entry button, #reading-recap button, .recap-download {
     border:1px solid transparent; border-radius:999px; padding:.58rem .95rem;
     background:#dcfca6; color:#231637; font:inherit; font-weight:700; cursor:pointer;
   }
+  .recap-download { text-decoration:none; }
+  .reading-recap-inline { margin:0 0 1rem; }
+  .reading-recap-inline summary { display:list-item; cursor:pointer; }
+  .reading-recap-inline[open] summary { margin-bottom:0; border-radius:16px 16px 0 0; }
   #reading-recap {
     width:min(34rem,calc(100% - 1.5rem)); max-height:calc(100% - 1.5rem);
     box-sizing:border-box; padding:0; border:1px solid #765c9e; border-radius:22px;
     background:#251938; color:#fbf6ff; box-shadow:0 18px 80px #140f2588;
   }
   #reading-recap::backdrop { background:#141023c9; }
-  #reading-recap .recap-toolbar, #reading-recap .recap-nav {
+  .recap-content { background:#251938; color:#fbf6ff; }
+  .reading-recap-inline .recap-content { border-radius:0 0 16px 16px; }
+  .recap-toolbar {
     display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem;
     padding:.8rem clamp(.7rem,4vw,1.2rem);
   }
-  #reading-recap select {
+  .recap-toolbar select {
     background:#382850; color:inherit; border:1px solid #a990c8; border-radius:8px;
     margin-left:.4rem; padding:.42rem; font:inherit;
   }
-  #reading-recap button[disabled] { opacity:.45; cursor:default; }
-  #reading-recap [hidden] { display:none; }
-  #reading-recap button:focus-visible, #reading-recap select:focus-visible {
+  .recap-content [hidden] { display:none; }
+  .recap-content :focus-visible {
     outline:3px solid #f4c0ff; outline-offset:3px;
   }
-  #reading-recap .recap-stage {
-    min-height:clamp(14rem,44vh,22rem); display:flex; flex-direction:column; justify-content:center;
-    padding:clamp(1.2rem,6vw,2.7rem); overflow-wrap:anywhere;
-    background:radial-gradient(ellipse at 110% 15%, #7353aa, transparent 67%), #392358;
-    background-clip:padding-box; border-block:1px solid #765c9e;
-  }
-  #reading-recap .recap-stage[data-slide="1"] { background:linear-gradient(155deg,#153c39,#245954); }
-  #reading-recap .recap-stage[data-slide="2"] { background:linear-gradient(155deg,#572341,#783845); }
-  #reading-recap .recap-stage[data-slide="3"] { background:linear-gradient(155deg,#2a335b,#4b4482); }
-  #reading-recap h2 { margin:0; color:inherit; font-size:clamp(1.6rem,6vw,2.8rem); line-height:1.05; }
-  #reading-recap .recap-metric { margin:.45rem 0; color:#dcfca6; font-size:clamp(2rem,8vw,4.5rem); font-weight:800; line-height:1.03; }
-  #reading-recap p { margin:.55rem 0 0; color:inherit; }
-  #reading-recap .recap-cover { width:5.25rem; aspect-ratio:2/3; object-fit:cover; border-radius:6px; margin-bottom:.8rem; }
-  #reading-recap .recap-share { padding:0 clamp(.7rem,4vw,1.2rem) .8rem; }
-  #reading-recap .recap-share p { font-size:.85rem; }
-  @media (max-height:580px) {
-    #reading-recap .recap-stage { min-height:10rem; }
-  }
+  .recap-preview { padding:0 clamp(.7rem,4vw,1.2rem) 1rem; }
+  .recap-preview img { display:block; width:min(100%,34rem); height:auto; margin:auto; border-radius:14px; }
+  .recap-preview p { margin:0; color:inherit; }
 </style>
 </head>
 <body>
-<dialog id="reading-recap" aria-label="Year in Books">
-  <div class="recap-toolbar">
-    <label>Year<select id="reading-recap-year" onchange="renderReadingRecap(0)"></select></label>
-    <button type="button" onclick="document.getElementById('reading-recap').close()">Close</button>
-  </div>
-  <section id="reading-recap-stage" class="recap-stage" aria-live="polite"></section>
-  <div class="recap-nav" id="reading-recap-nav">
-    <button id="reading-recap-prev" type="button" onclick="stepReadingRecap(-1)">Previous</button>
-    <span id="reading-recap-position"></span>
-    <button id="reading-recap-next" type="button" onclick="stepReadingRecap(1)">Next</button>
-  </div>
-  <div class="recap-share">
-    <button id="reading-recap-save" type="button" onclick="downloadReadingRecap()">Download Share Card</button>
-    <p id="reading-recap-status" role="status"></p>
-  </div>
-</dialog>
+<dialog id="reading-recap" aria-label="Year in Books"></dialog>
 <header>
   <a class="standalone-button" id="standalone-link" href="#" onclick="openStandalonePage(event)">Open Full Page</a>
   <div class="header-utility-actions">
@@ -6557,7 +6532,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.16.2';
+const SITE_VERSION = '2026.12.16.3';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -11827,24 +11802,43 @@ function readingRecapEntryHTML() {
     <button type="button" onclick="openReadingRecap()">View Reading Recap</button></section>`;
 }
 
-const readingRecap = {entries:[], year:0, index:0, slides:[]};
-
 function readingRecapYear(book) {
   return Number(safeDate(book.end)?.slice(0, 4)) || readYearForBook(book);
 }
 
 function openReadingRecap() {
   const dialog=document.getElementById('reading-recap');
-  const select=document.getElementById('reading-recap-year');
-  readingRecap.entries=allCompletedReadingEntries();
+  mountReadingRecap(dialog,{modal:true});
+  if (!dialog.open) dialog.showModal();
+}
+
+function toggleReadingLogRecap(details) {
+  if (details.open && !details.querySelector('.recap-content')) {
+    mountReadingRecap(details,{initialYear:Number(readingLogYear)});
+  }
+}
+
+function mountReadingRecap(host,{modal=false,initialYear=0}={}) {
+  host.querySelector('.recap-content')?.remove();
+  const content=document.createElement('div');
+  content.className='recap-content';
+  content.innerHTML=`<div class="recap-toolbar">
+    <label>Year<select></select></label>
+    <a class="recap-download" hidden>Download Share Card</a>
+    ${modal ? '<button type="button" onclick="this.closest(\'dialog\').close()">Close</button>' : ''}
+  </div><div class="recap-preview" aria-live="polite"></div>`;
+  host.append(content);
+  const select=content.querySelector('select');
+  const books=allCompletedReadingEntries();
   const currentYear=new Date().getFullYear();
-  const recordedYears=[...new Set(readingRecap.entries.map(readingRecapYear))]
+  const recordedYears=[...new Set(books.map(readingRecapYear))]
     .filter(year=>Number.isInteger(year) && year>0 && year<=currentYear).sort((a,b)=>b-a);
   const years=[currentYear,...recordedYears.filter(year=>year!==currentYear)];
   select.replaceChildren(...years.map(year=>new Option(String(year),String(year))));
-  select.value=String(recordedYears[0] || currentYear);
-  renderReadingRecap(0);
-  if (!dialog.open) dialog.showModal();
+  select.value=String(years.includes(initialYear) ? initialYear : recordedYears[0] || currentYear);
+  const render=()=>renderReadingRecap(content,books,Number(select.value));
+  select.addEventListener('change',render);
+  render();
 }
 
 function readingRecapSummary(year, books) {
@@ -11862,7 +11856,7 @@ function readingRecapSummary(year, books) {
   const monthLabel=month ? new Date(`${month}-15T12:00:00`).toLocaleString('en-US',{month:'long'}) : '';
   return [
     {title:`Your ${year} in Books`, metric:`${pageMetric(count)} ${count===1?'book':'books'} finished`,
-      detail:distinct<count ? `${pageMetric(distinct)} distinct titles, including books you returned to.` : ''},
+      detail:distinct<count ? `${pageMetric(distinct)} distinct titles · ${pageMetric(count-distinct)} repeat finishes` : ''},
     ...(pages ? [{title:'Pages Read',metric:pageMetric(pages),detail:'From finished books with page counts on file.'}] : []),
     ...(author || genre ? [{title:'What You Read Most',metric:genre || author,
       detail:[genre && `${genreCount} ${genreCount===1?'finish':'finishes'} in this genre`,
@@ -11870,76 +11864,114 @@ function readingRecapSummary(year, books) {
     ...(monthLabel ? [{title:'Busiest Finish Month',metric:monthLabel,
       detail:`${monthCount} ${monthCount===1?'book':'books'} finished.`}] : []),
     ...(bestRated ? [{title:'A Top-Rated Read',metric:bestRated.title || 'Untitled Book',
-      detail:displayBookContributor(bestRated),book:bestRated}] : [])
+      detail:[displayBookContributor(bestRated),`Rating ${formatUserRating(Number(bestRated.rating),2)}`].filter(Boolean).join(' · '),book:bestRated}] : [])
   ];
 }
 
-function renderReadingRecap(index) {
-  const year=Number(document.getElementById('reading-recap-year').value);
-  if (year!==readingRecap.year || index===0) {
-    const books=readingRecap.entries.filter(book=>readingRecapYear(book)===year);
-    readingRecap.year=year;
-    readingRecap.slides=books.length ? readingRecapSummary(year,books) : [];
+function renderReadingRecap(content, books, year) {
+  const preview=content.querySelector('.recap-preview');
+  const download=content.querySelector('.recap-download');
+  download.hidden=true;
+  const entries=books.filter(book=>readingRecapYear(book)===year);
+  if (!entries.length) {
+    preview.textContent='No finished books are recorded for this year.';
+    return;
   }
-  const {slides}=readingRecap;
-  readingRecap.index=Math.max(0,Math.min(index,slides.length-1));
-  const slide=slides[readingRecap.index];
-  const stage=document.getElementById('reading-recap-stage');
-  stage.dataset.slide=String(readingRecap.index%4);
-  stage.innerHTML=slide
-    ? `${slide.book?.cover_url ? coverImageHTML(slide.book,'mini-cover','recap-cover') : ''}
-       <h2>${esc(slide.title)}</h2><p class="recap-metric">${esc(slide.metric)}</p>
-       ${slide.detail ? `<p>${esc(slide.detail)}</p>` : ''}`
-    : `<h2>Your ${year} in Books</h2><p>No finished books are recorded for this year.</p>`;
-  document.getElementById('reading-recap-nav').hidden=slides.length<2;
-  document.getElementById('reading-recap-position').textContent=`${readingRecap.index+1} / ${slides.length}`;
-  document.getElementById('reading-recap-prev').disabled=readingRecap.index===0;
-  document.getElementById('reading-recap-next').disabled=readingRecap.index>=slides.length-1;
-  document.getElementById('reading-recap-save').hidden=!slide;
-  document.getElementById('reading-recap-status').textContent='';
+
+  const highlights=readingRecapSummary(year,entries);
+  const image=document.createElement('img');
+  image.alt=highlights.flatMap(({title,metric,detail})=>[title,metric,detail]).filter(Boolean).join('. ');
+  preview.replaceChildren(image);
+
+  function showImage(cover) {
+    const canvas=createReadingRecapImage(highlights,cover);
+    image.src=canvas.toDataURL('image/png');
+    download.href=image.src;
+    download.download=`my-${year}-in-books.png`;
+    download.hidden=false;
+  }
+
+  showImage(null);
+  const coverUrl=highlights.find(highlight=>highlight.book)?.book.cover_url;
+  if (coverUrl) {
+    monthlyCoverCanvasImage(coverUrl,AbortSignal.timeout?.(2500)).then(cover=>{
+      if (!cover) return;
+      try {
+        if (preview.firstChild===image && image.isConnected) showImage(cover.image);
+      } finally {
+        URL.revokeObjectURL(cover.objectUrl);
+      }
+    });
+  }
 }
 
-function stepReadingRecap(direction) {
-  renderReadingRecap(readingRecap.index+direction);
-  const focused=document.activeElement;
-  if (focused?.disabled) {
-    document.getElementById(direction>0?'reading-recap-prev':'reading-recap-next').focus();
-  }
-}
-
-function downloadReadingRecap() {
-  const {year,slides}=readingRecap;
-  if (!slides.length) return;
+function createReadingRecapImage(highlights,cover) {
   const canvas=document.createElement('canvas');
-  canvas.width=1080;
-  canvas.height=230+slides.length*165;
   const ctx=canvas.getContext('2d');
-  const background=ctx.createLinearGradient(0,0,1080,canvas.height);
-  background.addColorStop(0,'#251938');
-  background.addColorStop(1,'#503373');
-  ctx.fillStyle=background;
-  ctx.fillRect(0,0,canvas.width,canvas.height);
-  ctx.fillStyle='#fbf6ff';
-  ctx.font='700 63px Georgia';
-  ctx.fillText(slides[0].title,72,112);
-  slides.forEach((slide,index)=>{
-    const y=210+index*165;
-    if (index) {
-      ctx.fillStyle='#ede0fb';
-      ctx.font='600 30px system-ui';
-      ctx.fillText(slide.title,72,y-36);
+  canvas.width=840;
+  const palette=['#35234f','#214946','#62364e','#333d67','#43315e'];
+  const rows=highlights.map((highlight,index)=>{
+    const rowCover=highlight.book ? cover : null;
+    const width=rowCover ? 546 : 696;
+    const fields=[
+      {text:highlight.title,font:'700 30px system-ui',color:'#fbf6ff',height:39},
+      {text:highlight.metric,font:'800 47px system-ui',color:'#dcfca6',height:58},
+      {text:highlight.detail,font:'500 27px system-ui',color:'#fbf6ff',height:36}
+    ].filter(field=>field.text);
+    let height=0;
+    for (const field of fields) {
+      ctx.font=field.font;
+      const lines=[];
+      let line='';
+      for (const word of String(field.text).split(/\s+/)) {
+        const candidate=line ? `${line} ${word}` : word;
+        if (ctx.measureText(candidate).width<=width) {
+          line=candidate;
+          continue;
+        }
+        if (line) lines.push(line);
+        line='';
+        for (const character of word) {
+          if (ctx.measureText(line+character).width>width) {
+            lines.push(line);
+            line='';
+          }
+          line+=character;
+        }
+      }
+      if (line) lines.push(line);
+      field.lines=lines;
+      height+=lines.length*field.height;
     }
-    ctx.fillStyle='#dcfca6';
-    ctx.font='800 58px system-ui';
-    drawMonthlyShareTitle(ctx,slide.metric,72,y+22,936,60,2);
+    return {fields,height:Math.max(height,rowCover?162:0)+48,cover:rowCover,color:palette[index]};
   });
-  ctx.fillStyle='#fbf6ff';
-  ctx.font='600 29px system-ui';
-  ctx.fillText('My Reading Tracker',72,canvas.height-45);
-  canvas.toBlob(blob=>{
-    if (blob) downloadMonthlyCoverBlob(blob,`my-${year}-in-books`);
-    else document.getElementById('reading-recap-status').textContent='Could not create the share card.';
-  },'image/png');
+
+  canvas.height=rows.reduce((total,row)=>total+row.height+12,82);
+  ctx.fillStyle='#251938';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.textBaseline='top';
+  let y=22;
+  for (const row of rows) {
+    ctx.beginPath();
+    ctx.roundRect(24,y,792,row.height,20);
+    ctx.fillStyle=row.color;
+    ctx.fill();
+    if (row.cover) drawMonthlyCoverImage(ctx,row.cover,660,y+24,108,162);
+    let lineY=y+24;
+    for (const field of row.fields) {
+      ctx.font=field.font;
+      ctx.fillStyle=field.color;
+      for (const line of field.lines) {
+        ctx.fillText(line,72,lineY);
+        lineY+=field.height;
+      }
+    }
+    y+=row.height+12;
+  }
+  ctx.font='600 26px system-ui';
+  ctx.fillStyle='#eee3f9';
+  ctx.fillText('My Reading Tracker',48,y+10);
+  return canvas;
 }
 
 function buildStats() {
@@ -13160,6 +13192,9 @@ function buildLogDetail() {
         </select>
       </div>
     </div>
+    <details class="reading-recap-inline" ontoggle="toggleReadingLogRecap(this)">
+      <summary class="reading-recap-entry">Your Year in Books</summary>
+    </details>
     <div id="log-content"></div>
   `;
   showYear(selectedYear);
@@ -21878,10 +21913,10 @@ function monthlyCoverShareBooks(books) {
   });
 }
 
-async function monthlyCoverCanvasImage(url) {
+async function monthlyCoverCanvasImage(url,signal) {
   if (!url) return null;
   try {
-    const response=await fetch(url,{mode:'cors'});
+    const response=await fetch(url,{mode:'cors',signal});
     if (!response.ok) return null;
     const objectUrl=URL.createObjectURL(await response.blob());
     const image=await new Promise((resolve,reject) => {
