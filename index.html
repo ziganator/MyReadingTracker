@@ -6572,7 +6572,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.16.6';
+const SITE_VERSION = '2026.12.16.7';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -11916,30 +11916,42 @@ function mountReadingRecap(host,{modal=false,fixedYear=null}={}) {
 }
 
 function readingRecapSummary(year, books) {
-  const count=books.length;
-  const distinct=uniqueStatsBooks(books).length;
+  const months=Array(12).fill(0);
+  for (const book of books) {
+    const key=safeDate(book.end)?.slice(0,7) ||
+      (book.month_read ? monthKeyFromBook({...book,start:'',end:''}) : '');
+    if (key?.startsWith(`${year}-`) && /^\d{4}-(0[1-9]|1[0-2])$/.test(key)) months[Number(key.slice(5))-1]++;
+  }
+  const monthLabels=months.map((_,index)=>new Date(year,index,15).toLocaleString('en-US',{month:'short'}));
+  const peak=Math.max(...months);
+  const busiest=peak ? months.map((count,index)=>count===peak ? monthLabels[index] : '').filter(Boolean) : [];
+  const genres=statsCountBy(books,book=>book.genre).filter(([name])=>name!=='Unknown').slice(0,3);
+  const [author]=statsCountBy(books,book=>book.author_full || book.author || book.author_short)
+    .filter(([name])=>name!=='Unknown');
+  const [format]=statsCountBy(books,book=>book.format).filter(([name])=>name!=='Unknown');
   const {pages}=pagesReadStats(books);
-  const [author, authorCount]=statsCountBy(books,book=>book.author_full || book.author || book.author_short)
-    .find(([name])=>name!=='Unknown') || [];
-  const [genre, genreCount]=statsCountBy(books,book=>book.genre).find(([name])=>name!=='Unknown') || [];
-  const [month, monthCount]=statsCountBy(books,book=>safeDate(book.end)?.slice(0,7) ||
-    (book.month_read ? monthKeyFromBook({...book,start:'',end:''}) : null))
-    .find(([key])=>key.startsWith(`${year}-`) && /^\d{4}-(0[1-9]|1[0-2])$/.test(key)) || [];
-  const bestRated=books.filter(book=>Number(book.rating)>0)
-    .sort((a,b)=>Number(b.rating)-Number(a.rating))[0];
-  const monthLabel=month ? new Date(`${month}-15T12:00:00`).toLocaleString('en-US',{month:'long'}) : '';
-  return [
-    {title:`Your ${year} in Books`, metric:`${pageMetric(count)} ${count===1?'book':'books'} finished`,
-      detail:distinct<count ? `${pageMetric(distinct)} distinct titles · ${pageMetric(count-distinct)} repeat finishes` : ''},
-    ...(pages ? [{title:'Pages Read',metric:pageMetric(pages),detail:'From finished books with page counts on file.'}] : []),
-    ...(author || genre ? [{title:'What You Read Most',metric:genre || author,
-      detail:[genre && `${genreCount} ${genreCount===1?'finish':'finishes'} in this genre`,
-        author && `${author} · ${authorCount} ${authorCount===1?'finish':'finishes'}`].filter(Boolean).join(' / ')}] : []),
-    ...(monthLabel ? [{title:'Busiest Finish Month',metric:monthLabel,
-      detail:`${monthCount} ${monthCount===1?'book':'books'} finished.`}] : []),
-    ...(bestRated ? [{title:'A Top-Rated Read',metric:bestRated.title || 'Untitled Book',
-      detail:[displayBookContributor(bestRated),`Rating ${formatUserRating(Number(bestRated.rating),2)}`].filter(Boolean).join(' · '),book:bestRated}] : [])
-  ];
+
+  const highlights=[];
+  const addHighlight=(book,label,detail='')=>{
+    if (book && !highlights.some(item=>bookRouteKey(item.book)===bookRouteKey(book))) {
+      highlights.push({book,label,detail});
+    }
+  };
+  const rated=books.filter(book=>Number(book.rating)>0).sort((a,b)=>Number(b.rating)-Number(a.rating));
+  const byLength=books.filter(book=>pageCountForBook(book)>0).sort((a,b)=>pageCountForBook(b)-pageCountForBook(a));
+  const ratingLabel=book=>`Rating ${formatUserRating(Number(book.rating),2)}`;
+  addHighlight(rated[0],'Top Rated',rated[0] && ratingLabel(rated[0]));
+  addHighlight(byLength[0],'Longest Book',byLength[0] && `${pageMetric(pageCountForBook(byLength[0]))} pages`);
+  addHighlight(byLength.at(-1),'Shortest Book',byLength.length && `${pageMetric(pageCountForBook(byLength.at(-1)))} pages`);
+  rated.forEach(book=>{
+    if (highlights.length<3) addHighlight(book,'Highly Rated',ratingLabel(book));
+  });
+  const byFinish=books.slice().sort((a,b)=>String(b.end || '').localeCompare(String(a.end || '')));
+  byFinish.forEach(book=>{
+    if (highlights.length<3) addHighlight(book,'Finished This Year');
+  });
+  return {year,count:books.length,distinct:uniqueStatsBooks(books).length,pages,months,monthLabels,
+    busiest,peak,genres,author,format,highlights};
 }
 
 function renderReadingRecap(content, books, year) {
@@ -11952,99 +11964,170 @@ function renderReadingRecap(content, books, year) {
     return;
   }
 
-  const highlights=readingRecapSummary(year,entries);
+  const recap=readingRecapSummary(year,entries);
+  const {count,distinct,pages,months,monthLabels,genres,author,format,highlights}=recap;
+  const dated=months.reduce((sum,n)=>sum+n,0);
   const image=document.createElement('img');
-  image.alt=highlights.flatMap(({title,metric,detail})=>[title,metric,detail]).filter(Boolean).join('. ');
+  image.alt=[
+    `Your ${year} in Books`, `${count} finishes across ${distinct} distinct titles`,
+    pages && `${pageMetric(pages)} pages from books with page counts`,
+    dated ? `Finishes by month: ${months.map((n,i)=>`${monthLabels[i]} ${n}`).join(', ')}` : '',
+    dated<count && `${count-dated} finishes without a recorded month`,
+    ...genres.map(([genre,n])=>`${genre}: ${n} finishes`),
+    author && `Most-read author: ${author[0]}, ${author[1]} finishes`,
+    format && `Most-read format: ${format[0]}, ${format[1]} finishes`,
+    ...highlights.map(({book,label,detail})=>[label,book.title || 'Untitled Book',displayBookContributor(book),detail].filter(Boolean).join(', '))
+  ].filter(Boolean).join('. ');
   preview.replaceChildren(image);
 
-  function showImage(cover) {
-    const canvas=createReadingRecapImage(highlights,cover);
-    image.src=canvas.toDataURL('image/png');
+  function showImage(covers=[]) {
+    image.src=createReadingRecapImage(recap,covers).toDataURL('image/png');
     download.href=image.src;
     download.download=`my-${year}-in-books.png`;
     download.hidden=false;
   }
 
-  showImage(null);
-  const coverUrl=highlights.find(highlight=>highlight.book)?.book.cover_url;
-  if (coverUrl) {
-    monthlyCoverCanvasImage(coverUrl,AbortSignal.timeout?.(2500)).then(cover=>{
-      if (!cover) return;
-      try {
-        if (preview.firstChild===image && image.isConnected) showImage(cover.image);
-      } finally {
-        URL.revokeObjectURL(cover.objectUrl);
+  showImage();
+  if (!highlights.some(({book})=>book.cover_url)) return;
+  const signal=AbortSignal.timeout?.(2500);
+  Promise.all(highlights.map(({book})=>monthlyCoverCanvasImage(book.cover_url,signal))).then(covers=>{
+    try {
+      if (covers.some(Boolean) && preview.firstChild===image && image.isConnected) {
+        showImage(covers.map(cover=>cover?.image));
       }
-    });
-  }
+    } finally {
+      covers.forEach(cover=>{ if (cover) URL.revokeObjectURL(cover.objectUrl); });
+    }
+  });
 }
 
-function createReadingRecapImage(highlights,cover) {
+function createReadingRecapImage(recap,covers) {
+  const {year,count,distinct,pages,months,monthLabels,busiest,peak,genres,author,format,highlights}=recap;
   const canvas=document.createElement('canvas');
   const ctx=canvas.getContext('2d');
+  const ink='#211d38', paper='#fff8e9', violet='#c7b5ff', yellow='#f9dd85', coral='#ff9b82';
+  const habitsHeight=(genres.length || author || format) ? 100+genres.length*54+(author || format ? 94 : 0) : 0;
+  const shelfHeight=452;
+  const dated=months.reduce((sum,n)=>sum+n,0);
+  const chartHeight=dated && dated<count ? 337 : 309;
   canvas.width=840;
-  const palette=['#35234f','#214946','#62364e','#333d67','#43315e'];
-  const rows=highlights.map((highlight,index)=>{
-    const rowCover=highlight.book ? cover : null;
-    const width=rowCover ? 546 : 696;
-    const fields=[
-      {text:highlight.title,font:'700 30px system-ui',color:'#fbf6ff',height:39},
-      {text:highlight.metric,font:'800 47px system-ui',color:'#dcfca6',height:58},
-      {text:highlight.detail,font:'500 27px system-ui',color:'#fbf6ff',height:36}
-    ].filter(field=>field.text);
-    let height=0;
-    for (const field of fields) {
-      ctx.font=field.font;
-      const lines=[];
-      let line='';
-      for (const word of String(field.text).split(/\s+/)) {
-        const candidate=line ? `${line} ${word}` : word;
-        if (ctx.measureText(candidate).width<=width) {
-          line=candidate;
-          continue;
-        }
-        if (line) lines.push(line);
-        line='';
-        for (const character of word) {
-          if (ctx.measureText(line+character).width>width) {
-            lines.push(line);
-            line='';
-          }
-          line+=character;
-        }
-      }
-      if (line) lines.push(line);
-      field.lines=lines;
-      height+=lines.length*field.height;
-    }
-    return {fields,height:Math.max(height,rowCover?162:0)+48,cover:rowCover,color:palette[index]};
+  canvas.height=356+chartHeight+habitsHeight+shelfHeight+76;
+  ctx.fillStyle=ink;
+  ctx.fillRect(0,0,840,canvas.height);
+
+  function text(value,x,y,size,color=ink,weight=700,width=undefined) {
+    ctx.fillStyle=color;
+    ctx.font=`${weight} ${size}px system-ui`;
+    ctx.fillText(String(value),x,y,width);
+  }
+  function wrapped(value,x,y,size,width,color=ink,weight=700,lines=2) {
+    ctx.fillStyle=color;
+    ctx.font=`${weight} ${size}px system-ui`;
+    drawMonthlyShareTitle(ctx,value,x,y,width,size*1.18,lines);
+  }
+  function panel(y,height,color) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    ctx.roundRect(24,y,792,height-12,22);
+    ctx.fill();
+  }
+
+  panel(20,324,violet);
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(24,20,792,312,22);
+  ctx.clip();
+  ctx.strokeStyle='#aa91fb';
+  ctx.lineWidth=18;
+  for (const radius of [114,154,194]) {
+    ctx.beginPath();
+    ctx.arc(787,38,radius,0,Math.PI*2);
+    ctx.stroke();
+  }
+  ctx.restore();
+  text('MY READING TRACKER',54,65,23);
+  text('Your Year in Books',54,125,57,ink,830,625);
+  ctx.textAlign='right';
+  text(year,785,68,29);
+  ctx.textAlign='left';
+  text(pageMetric(count),54,226,88,ink,850,340);
+  text(count===1?'Book Finished':'Books Finished',56,266,26);
+  if (pages) {
+    text(pageMetric(pages),432,225,67,ink,850,345);
+    text('Pages Read',435,266,26);
+  }
+  text(`${pageMetric(distinct)} distinct titles${count>distinct ? ` · ${pageMetric(count-distinct)} repeat finishes` : ''}`,56,306,23,ink,550,720);
+
+  let y=356;
+  panel(y,chartHeight,paper);
+  text('The Reading Rhythm',54,y+53,35);
+  const monthDetail=peak ? `Busiest: ${busiest.join(', ')} · ${peak} finished per month` : 'Finish months are missing from these reading records.';
+  wrapped(monthDetail,54,y+88,23,730,ink,500,2);
+  const baseline=y+243;
+  ctx.fillStyle='#d6cbbf';
+  ctx.fillRect(55,baseline,730,2);
+  months.forEach((n,index)=>{
+    const x=60+index*61;
+    const height=peak ? 103*n/peak : 0;
+    ctx.fillStyle=n && n===peak ? '#a83b54' : '#6854a0';
+    ctx.fillRect(x,baseline-height,38,height);
+    ctx.textAlign='center';
+    if (n) text(n,x+19,baseline-height-7,19);
+    text(monthLabels[index],x+19,baseline+28,18,ink,700,47);
+    ctx.textAlign='left';
+  });
+  if (dated && dated<count) {
+    text(`${count-dated} without a recorded finish month`,55,y+308,19,ink,500);
+  }
+
+  y+=chartHeight;
+  if (habitsHeight) {
+    panel(y,habitsHeight,yellow);
+    text('What You Read Most',54,y+52,35);
+    genres.forEach(([name,n],index)=>{
+      const row=y+99+index*54;
+      text(name,55,row,25,ink,740,600);
+      ctx.textAlign='right';
+      text(`${n} ${n===1?'finish':'finishes'}`,781,row,23);
+      ctx.textAlign='left';
+      ctx.fillStyle='#e9c366';
+      ctx.fillRect(55,row+10,726,6);
+      ctx.fillStyle='#6854a0';
+      ctx.fillRect(55,row+10,726*n/count,6);
+    });
+    const start=y+94+genres.length*54;
+    [[author,'Most-Read Author',55],[format,'Most-Read Format',author?430:55]].forEach(([item,label,x])=>{
+      if (!item) return;
+      text(label,x,start+20,22,ink,650);
+      wrapped(`${item[0]} · ${item[1]} ${item[1]===1?'finish':'finishes'}`,x,start+52,26,author && format?340:720,ink,780,2);
+    });
+  }
+
+  y+=habitsHeight;
+  panel(y,shelfHeight,coral);
+  text('Shelf Highlights',54,y+53,35);
+  const slot=730/highlights.length;
+  const coverWidth=118, coverHeight=174;
+  highlights.forEach(({book,label,detail},index)=>{
+    const center=55+slot*(index+.5);
+    const x=center-coverWidth/2;
+    const top=y+78;
+    ctx.fillStyle='#8a524b';
+    ctx.fillRect(x+5,top+6,coverWidth,coverHeight);
+    if (covers[index]) drawMonthlyCoverImage(ctx,covers[index],x,top,coverWidth,coverHeight);
+    else drawMonthlyCoverPlaceholder(ctx,book,x,top,coverWidth,coverHeight);
+    ctx.textAlign='center';
+    ctx.textBaseline='alphabetic';
+    text(label,center,y+291,21,ink,750,slot-18);
+    wrapped(book.title || 'Untitled Book',center,y+322,24,slot-18,ink,800,2);
+    wrapped(displayBookContributor(book),center,y+383,19,slot-18,ink,550,1);
+    if (detail) text(detail,center,y+412,20,ink,720,slot-18);
+    ctx.textAlign='left';
   });
 
-  canvas.height=rows.reduce((total,row)=>total+row.height+12,82);
-  ctx.fillStyle='#251938';
-  ctx.fillRect(0,0,canvas.width,canvas.height);
-  ctx.textBaseline='top';
-  let y=22;
-  for (const row of rows) {
-    ctx.beginPath();
-    ctx.roundRect(24,y,792,row.height,20);
-    ctx.fillStyle=row.color;
-    ctx.fill();
-    if (row.cover) drawMonthlyCoverImage(ctx,row.cover,660,y+24,108,162);
-    let lineY=y+24;
-    for (const field of row.fields) {
-      ctx.font=field.font;
-      ctx.fillStyle=field.color;
-      for (const line of field.lines) {
-        ctx.fillText(line,72,lineY);
-        lineY+=field.height;
-      }
-    }
-    y+=row.height+12;
-  }
-  ctx.font='600 26px system-ui';
-  ctx.fillStyle='#eee3f9';
-  ctx.fillText('My Reading Tracker',48,y+10);
+  text('My Reading Tracker',54,canvas.height-39,24,paper);
+  ctx.textAlign='right';
+  text(`${year} Reading Recap`,785,canvas.height-39,22,paper,550);
   return canvas;
 }
 
@@ -22038,7 +22121,7 @@ function drawMonthlyShareTitle(ctx,text,x,y,maxWidth,lineHeight,maxLines=2) {
     while (last && ctx.measureText(`${last}…`).width > maxWidth) last=last.slice(0,-1);
     visible[visible.length-1]=`${last}…`;
   }
-  visible.forEach((value,index)=>ctx.fillText(value,x,y+(index*lineHeight)));
+  visible.forEach((value,index)=>ctx.fillText(value,x,y+(index*lineHeight),maxWidth));
 }
 
 async function createMonthlyCoverShareBlob(summary=activeMonthlyCoverShare) {
