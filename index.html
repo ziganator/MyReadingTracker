@@ -327,7 +327,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
   .account-settings-toolbar .account-actions { margin: 0; }
   .settings-tabs {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     flex: 0 0 100%;
     gap: .25rem;
     border: 1px solid var(--border);
@@ -348,6 +348,24 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
   }
   .settings-tabs button[aria-selected="true"] { background: var(--burnt); color: #fff; }
   .settings-tabs button:focus-visible, .settings-disclosure summary:focus-visible { outline: 2px solid var(--burnt); outline-offset: 2px; }
+  .settings-update-card {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+    gap:.65rem 1rem; background:var(--aged); border-radius:10px;
+  }
+  .settings-update-card .account-actions { margin:0; }
+  .settings-update-card .account-version { margin:0; }
+  .settings-update-card .settings-update-status { flex-basis:100%; margin:0; }
+  .settings-update-status:empty { display:none; }
+  .settings-shortcuts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:.65rem; }
+  .settings-shortcut {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.15rem .75rem;
+    text-align:left; color:var(--deep); cursor:pointer;
+  }
+  .settings-shortcut strong { margin:0; }
+  .settings-shortcut small { color:var(--muted); grid-column:1; }
+  .settings-shortcut > span { grid-column:2; grid-row:1 / span 2; }
+  .settings-shortcut:hover { background:var(--aged); }
+  .settings-shortcut:focus-visible { outline:2px solid var(--burnt); outline-offset:2px; }
   .settings-disclosure summary {
     color: var(--deep);
     font: 700 1rem 'Playfair Display', serif;
@@ -536,9 +554,6 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-weight: 800;
   }
-  .admin-site-update[hidden] { display:none !important; }
-  .admin-site-update .account-actions { align-items:center; }
-  .admin-site-update-status { color:var(--muted); font-size:.82rem; }
   .account-status.busy::before {
     content: '';
     display: inline-block;
@@ -6269,12 +6284,39 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
           <button class="account-secondary" type="button" onclick="hideAccountPanel()">Close</button>
         </div>
         <div class="settings-tabs" role="tablist" aria-label="Settings sections" onkeydown="handleAccountSettingsTabs(event)">
-          <button id="settings-tab-preferences" role="tab" type="button" aria-selected="true" aria-controls="settings-panel-preferences" tabindex="0" onclick="setAccountSettingsTab('preferences')">Preferences</button>
+          <button id="settings-tab-home" role="tab" type="button" aria-selected="true" aria-controls="settings-panel-home" tabindex="0" onclick="setAccountSettingsTab('home')">Home</button>
+          <button id="settings-tab-preferences" role="tab" type="button" aria-selected="false" aria-controls="settings-panel-preferences" tabindex="-1" onclick="setAccountSettingsTab('preferences')">Preferences</button>
           <button id="settings-tab-account" role="tab" type="button" aria-selected="false" aria-controls="settings-panel-account" tabindex="-1" onclick="setAccountSettingsTab('account')">Account</button>
           <button id="settings-tab-tools" role="tab" type="button" aria-selected="false" aria-controls="settings-panel-tools" tabindex="-1" onclick="setAccountSettingsTab('tools')">Library Tools</button>
         </div>
       </div>
-      <div class="account-settings-grid" id="settings-panel-preferences" role="tabpanel" aria-labelledby="settings-tab-preferences" tabindex="0">
+      <div class="account-settings-grid" id="settings-panel-home" role="tabpanel" aria-labelledby="settings-tab-home" tabindex="0">
+        <section class="account-settings-section settings-update-card">
+          <div>
+            <strong>App Updates</strong>
+            <div class="account-version">Current version <code data-site-version></code></div>
+          </div>
+          <div class="account-actions">
+            <button class="account-primary" type="button" onclick="checkForSiteUpdate(this)" aria-describedby="settings-update-status">Check for Updates</button>
+          </div>
+          <p class="settings-update-status" id="settings-update-status" role="status"></p>
+        </section>
+        <div class="settings-shortcuts">
+          <button class="account-settings-section settings-shortcut" type="button" onclick="openSettingsShortcut('tools','settings-offline-library')">
+            <strong>Offline Library &amp; Sync</strong><small>Manage the saved copy on this device</small><span aria-hidden="true">→</span>
+          </button>
+          <button class="account-settings-section settings-shortcut" type="button" onclick="openSettingsShortcut('tools','settings-cloud-backup')">
+            <strong>Cloud Backup &amp; Restore</strong><small>Download or restore a library backup</small><span aria-hidden="true">→</span>
+          </button>
+          <button class="account-settings-section settings-shortcut" type="button" onclick="setAccountSettingsTab('preferences',true)">
+            <strong>Reading &amp; Appearance</strong><small>Rating scale, genre colors, and Minimalist Mode</small><span aria-hidden="true">→</span>
+          </button>
+          <button class="account-settings-section settings-shortcut" type="button" onclick="setAccountSettingsTab('account',true)">
+            <strong>Manage Account</strong><small>Name, email, password, and profile</small><span aria-hidden="true">→</span>
+          </button>
+        </div>
+      </div>
+      <div class="account-settings-grid" id="settings-panel-preferences" role="tabpanel" aria-labelledby="settings-tab-preferences" tabindex="0" hidden>
         <section class="account-settings-section">
           <strong>Reading &amp; Appearance</strong>
           <p>Choose a rating scale and customize how the tracker looks.</p>
@@ -6368,7 +6410,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
         <div class="account-actions" style="margin-top:0"><button class="account-secondary" type="button" onclick="signOutAccount()">Sign Out</button></div>
       </div>
       <div class="account-settings-grid" id="settings-panel-tools" role="tabpanel" aria-labelledby="settings-tab-tools" tabindex="0" hidden>
-        <section class="account-settings-section library-backup-section">
+        <section class="account-settings-section library-backup-section" id="settings-offline-library" tabindex="-1">
           <strong>Offline Library &amp; Sync</strong>
           <p>Compare or sync with your cloud library. A saved device copy can be opened without signing in.</p>
           <p data-device-library-status aria-live="polite"></p>
@@ -6390,7 +6432,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             </div>
           </details>
         </section>
-        <details class="account-settings-section settings-disclosure">
+        <details class="account-settings-section settings-disclosure" id="settings-cloud-backup">
           <summary>Cloud Backup &amp; Restore</summary>
           <p>Download a private JSON backup or restore one to the same account.</p>
           <p id="library-cloud-timestamp" class="library-backup-date" aria-live="polite"></p>
@@ -6417,13 +6459,10 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             <button class="account-primary" id="import-library-button" type="button" onclick="importCurrentLibrary()">Import This Library</button>
           </div>
         </details>
-        <details class="account-settings-section settings-disclosure admin-site-update" id="admin-site-update" hidden>
+        <details class="account-settings-section settings-disclosure" id="settings-administration" hidden>
           <summary>Site Administration</summary>
-          <p>Currently loaded version: <code id="admin-current-site-version"></code></p>
           <div class="account-actions" style="margin-top:0">
-            <button class="account-secondary" id="admin-site-update-button" type="button" onclick="checkForSiteUpdate(this)">Check for Updates</button>
-            <button class="account-secondary" id="admin-users-button" type="button" onclick="openAdminUserList()" style="display:none">View Users</button>
-            <span class="admin-site-update-status" id="admin-site-update-status" aria-live="polite"></span>
+            <button class="account-secondary" type="button" onclick="openAdminUserList()">View Users</button>
           </div>
         </details>
       </div>
@@ -6532,7 +6571,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.16.3';
+const SITE_VERSION = '2026.12.16.4';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -7227,6 +7266,9 @@ async function resetGenreColorSettings() {
 
 function openAccountPanel() {
   document.getElementById('account-panel')?.classList.add('open');
+  if (document.getElementById('settings-tab-home')?.getAttribute('aria-selected') !== 'true') {
+    setAccountSettingsTab('home');
+  }
   updateSiteVersionUI();
   renderRatingScaleSetting();
   renderMinimalistModeSetting();
@@ -7318,13 +7360,9 @@ function updateSiteVersionUI() {
     element.textContent = SITE_VERSION;
   });
   const roleBadge = document.getElementById('account-role-badge');
-  const adminUpdateSection=document.getElementById('admin-site-update');
-  const adminVersion=document.getElementById('admin-current-site-version');
-  const adminUpdateButton=document.getElementById('admin-site-update-button');
+  const administration=document.getElementById('settings-administration');
   const admin=isSiteAdmin();
-  if (adminUpdateSection) adminUpdateSection.hidden=!admin;
-  if (adminVersion) adminVersion.textContent=SITE_VERSION;
-  if (adminUpdateButton && !adminUpdateButton.dataset.availableVersion) adminUpdateButton.textContent='Check for Updates';
+  if (administration) administration.hidden=!admin;
   if (roleBadge) {
     roleBadge.textContent = admin ? 'Admin' : 'Reader';
     roleBadge.style.display = supabaseSession?.user ? 'inline-flex' : 'none';
@@ -7333,29 +7371,25 @@ function updateSiteVersionUI() {
 }
 
 async function checkForSiteUpdate(button) {
-  const status=document.getElementById('admin-site-update-status');
-  if (!button || !isSiteAdmin()) return;
+  const status=document.getElementById('settings-update-status');
+  if (!button) return;
+  if (!/^https?:$/.test(window.location.protocol)) {
+    status.textContent='Install a newer iOS build to update this app.';
+    return;
+  }
   const availableVersion=button.dataset.availableVersion;
   if (availableVersion) {
-    if (!/^https?:$/.test(window.location.protocol)) {
-      if (status) status.textContent='This is a bundled app copy. Install a new iOS build to update it.';
-      return;
-    }
     const refreshedUrl=new URL(window.location.href);
     refreshedUrl.searchParams.set('_site_update',String(Date.now()));
     if (status) status.textContent=`Reloading the site to version ${availableVersion}…`;
     window.location.replace(refreshedUrl.toString());
     return;
   }
-  if (!/^https?:$/.test(window.location.protocol)) {
-    if (status) status.textContent='This is a bundled app copy. Install a new iOS build to update it.';
-    return;
-  }
   button.disabled=true;
   button.textContent='Checking…';
   if (status) status.textContent='Checking the deployed site version…';
   try {
-    const latestUrl=new URL('/index.html',window.location.origin);
+    const latestUrl=new URL('index.html',window.location.href);
     latestUrl.searchParams.set('_version_check',String(Date.now()));
     const response=await fetch(latestUrl.toString(),{cache:'no-store',headers:{'Cache-Control':'no-cache'}});
     if (!response.ok) throw new Error(`The site returned ${response.status}.`);
@@ -7363,7 +7397,7 @@ async function checkForSiteUpdate(button) {
     const match=html.match(/const\s+SITE_VERSION\s*=\s*['"]([^'"]+)['"]/);
     if (!match) throw new Error('Could not read the deployed version.');
     const latestVersion=match[1];
-    if (latestVersion===SITE_VERSION) {
+    if (latestVersion.localeCompare(SITE_VERSION,undefined,{numeric:true})<=0) {
       button.textContent='Check for Updates';
       if (status) status.textContent='You’re up to date.';
       return;
@@ -7400,6 +7434,17 @@ function setAccountSettingsTab(name, focus=false) {
   if (focus) selected.focus();
 }
 
+function openSettingsShortcut(tab, sectionId) {
+  setAccountSettingsTab(tab);
+  const section=document.getElementById(sectionId);
+  if (section instanceof HTMLDetailsElement) {
+    section.open=true;
+    section.querySelector('summary').focus();
+  } else {
+    section?.focus();
+  }
+}
+
 function handleAccountSettingsTabs(event) {
   const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
   const index = tabs.indexOf(event.target);
@@ -7419,13 +7464,11 @@ function updateAccountUI() {
   const guestView = document.getElementById('account-guest');
   const accountButton = document.getElementById('account-button');
   const privateQuickCheckButton = document.getElementById('quick-check-header-button');
-  const adminUsersButton=document.getElementById('admin-users-button');
   const accountDialog = document.querySelector('.account-dialog');
   if (signedOutView) signedOutView.style.display = signedIn || guestMode ? 'none' : 'block';
   if (signedInView) signedInView.style.display = signedIn ? 'block' : 'none';
   if (guestView) guestView.style.display = guestMode ? 'block' : 'none';
   if (privateQuickCheckButton) privateQuickCheckButton.style.display = isSiteAdmin() ? 'grid' : 'none';
-  if (adminUsersButton) adminUsersButton.style.display = isSiteAdmin() ? 'inline-flex' : 'none';
   if (accountDialog) accountDialog.classList.toggle('account-wide', signedIn);
   if (accountDialog) accountDialog.setAttribute('aria-labelledby', signedIn ? 'settings-title' : 'account-title');
   if (accountButton) {
