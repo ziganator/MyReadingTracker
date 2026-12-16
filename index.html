@@ -325,6 +325,41 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
   }
   .account-settings-toolbar h2 { margin: 0; }
   .account-settings-toolbar .account-actions { margin: 0; }
+  .settings-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    flex: 0 0 100%;
+    gap: .25rem;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: .25rem;
+    background: var(--aged);
+  }
+  .settings-tabs button {
+    min-width: 0;
+    min-height: 44px;
+    padding: .35rem .2rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--deep);
+    font: 700 .83rem system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .settings-tabs button[aria-selected="true"] { background: var(--burnt); color: #fff; }
+  .settings-tabs button:focus-visible, .settings-disclosure summary:focus-visible { outline: 2px solid var(--burnt); outline-offset: 2px; }
+  .settings-disclosure summary {
+    color: var(--deep);
+    font: 700 1rem 'Playfair Display', serif;
+    cursor: pointer;
+    padding: .25rem 0;
+  }
+  .settings-disclosure[open] > summary { margin-bottom: .7rem; }
+  .settings-inset { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: .65rem; }
+  .account-dialog .settings-identity { margin: 0; overflow-wrap: anywhere; }
+  .account-wide .settings-device-status-outside { display: none; }
+  .account-settings-section #library-sync-status:empty { display: none; }
+  .account-settings-section #library-sync-status { margin-top: .65rem; }
   .tutorial-modal { max-width:900px; }
   .tutorial-modal .modal-body { display:grid; gap:1rem; padding:1rem; }
   .tutorial-intro { margin:0; color:var(--muted); }
@@ -6178,7 +6213,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
         <button class="account-secondary account-cancel" type="button" onclick="hideAccountPanel()">Cancel</button>
       </div>
     </form>
-    <p data-device-library-status aria-live="polite"></p>
+    <p class="settings-device-status-outside" data-device-library-status aria-live="polite"></p>
     <div id="account-offline" hidden>
       <h2>Offline Library</h2>
       <p>Book and reading-history edits save on this device. They are not sent to the cloud. Social features and Book Clubs require a connection.</p>
@@ -6190,28 +6225,49 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     </div>
     <div id="account-signed-in" style="display:none">
       <div class="account-settings-toolbar">
-        <h2>Settings</h2>
+        <h2 id="settings-title">Settings &amp; Tools</h2>
         <div class="account-actions">
           <button class="account-secondary" type="button" onclick="openSiteTutorial()">Tutorial</button>
-          <button class="account-secondary" id="admin-users-button" type="button" onclick="openAdminUserList()" style="display:none">View Users</button>
-          <button class="account-primary" type="button" onclick="saveAccountProfile()">Save Account</button>
           <button class="account-secondary" type="button" onclick="hideAccountPanel()">Close</button>
         </div>
+        <div class="settings-tabs" role="tablist" aria-label="Settings sections" onkeydown="handleAccountSettingsTabs(event)">
+          <button id="settings-tab-preferences" role="tab" type="button" aria-selected="true" aria-controls="settings-panel-preferences" tabindex="0" onclick="setAccountSettingsTab('preferences')">Preferences</button>
+          <button id="settings-tab-account" role="tab" type="button" aria-selected="false" aria-controls="settings-panel-account" tabindex="-1" onclick="setAccountSettingsTab('account')">Account</button>
+          <button id="settings-tab-tools" role="tab" type="button" aria-selected="false" aria-controls="settings-panel-tools" tabindex="-1" onclick="setAccountSettingsTab('tools')">Library Tools</button>
+        </div>
       </div>
-      <p>Signed in as <span class="account-user" id="account-user-email"></span></p>
-      <div class="account-version">
-        <span>Site version <code data-site-version></code></span>
-        <span id="account-role-badge" class="account-role-badge" style="display:none">Admin</span>
-      </div>
-      <div class="account-settings-grid">
-        <section class="account-settings-section admin-site-update" id="admin-site-update" hidden>
-          <strong>Site Version</strong>
-          <p>Currently loaded version: <code id="admin-current-site-version"></code></p>
-          <div class="account-actions" style="margin-top:0">
-            <button class="account-secondary" id="admin-site-update-button" type="button" onclick="checkForSiteUpdate(this)">Check for Updates</button>
-            <span class="admin-site-update-status" id="admin-site-update-status" aria-live="polite"></span>
+      <div class="account-settings-grid" id="settings-panel-preferences" role="tabpanel" aria-labelledby="settings-tab-preferences" tabindex="0">
+        <section class="account-settings-section">
+          <strong>Reading &amp; Appearance</strong>
+          <p>Choose a rating scale and customize how the tracker looks.</p>
+          <div class="account-field-grid" style="margin-bottom:0.85rem">
+            <div>
+              <label for="account-rating-scale">Rating Scale</label>
+              <select id="account-rating-scale">
+                <option value="10">10-point scale</option>
+                <option value="5">5-point scale</option>
+              </select>
+            </div>
+            <div class="account-actions" style="align-items:flex-end;margin-top:0">
+              <button class="account-primary" type="button" onclick="saveRatingScaleSetting()">Save Rating Scale</button>
+            </div>
           </div>
+          <label class="social-discoverable minimalist-setting" style="margin:.2rem 0 .9rem;text-transform:none">
+            <input id="account-minimalist-mode" type="checkbox" onchange="saveMinimalistModeSetting(this.checked)">
+            <span><strong style="font-family:inherit;font-size:.86rem">Minimalist Mode</strong>Hide Social, Club Hub, Statistics Lab, and Picker from navigation.</span>
+          </label>
+          <details class="settings-disclosure settings-inset">
+            <summary>Genre Colors</summary>
+            <div id="genre-color-settings" class="genre-color-grid"></div>
+            <div class="account-actions" style="margin-top:0.7rem">
+              <button class="account-primary" type="button" onclick="saveGenreColorSettings()">Save Colors</button>
+              <button class="account-secondary" type="button" onclick="resetGenreColorSettings()">Reset Colors</button>
+            </div>
+          </details>
         </section>
+      </div>
+      <div class="account-settings-grid" id="settings-panel-account" role="tabpanel" aria-labelledby="settings-tab-account" tabindex="0" hidden>
+        <p class="settings-identity">Signed in as <span class="account-user" id="account-user-email"></span></p>
         <section class="account-settings-section">
           <strong>Account</strong>
           <p>Update your name, email, or password.</p>
@@ -6226,6 +6282,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             </div>
           </div>
           <div class="account-actions" style="margin-top:0.65rem">
+            <button class="account-primary" type="button" onclick="saveAccountProfile()">Save Account</button>
             <button class="account-secondary" type="button" onclick="togglePasswordChange()">Change Password</button>
           </div>
           <div class="account-password-fields" id="account-password-fields">
@@ -6244,8 +6301,8 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             </div>
           </div>
         </section>
-        <section class="account-settings-section social-profile-settings">
-          <strong>Your Reader Profile</strong>
+        <details class="account-settings-section social-profile-settings settings-disclosure">
+          <summary>Reader Profile</summary>
           <p>Introduce yourself to your reading circle. Your email address always stays private.</p>
           <div class="account-field-grid">
             <div style="grid-column:1/-1">
@@ -6265,31 +6322,48 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
           <div class="account-actions" style="margin-top:.65rem">
             <button class="account-primary" type="button" onclick="saveSocialProfile(this)">Save Social Profile</button>
           </div>
+        </details>
+        <div class="account-version">
+          <span>Site version <code data-site-version></code></span>
+          <span id="account-role-badge" class="account-role-badge" style="display:none">Admin</span>
+        </div>
+        <div class="account-actions" style="margin-top:0"><button class="account-secondary" type="button" onclick="signOutAccount()">Sign Out</button></div>
+      </div>
+      <div class="account-settings-grid" id="settings-panel-tools" role="tabpanel" aria-labelledby="settings-tab-tools" tabindex="0" hidden>
+        <section class="account-settings-section library-backup-section">
+          <strong>Offline Library &amp; Sync</strong>
+          <p>Compare or sync with your cloud library. A saved device copy can be opened without signing in.</p>
+          <p data-device-library-status aria-live="polite"></p>
+          <div class="account-actions">
+            <button class="account-primary" type="button" data-device-sync onclick="reviewLibrarySync()">Review Device And Cloud Sync</button>
+            <button class="account-secondary" type="button" data-device-save onclick="saveDeviceLibrary()">Save Library On This Device</button>
+            <button class="account-secondary" type="button" data-offline-launch hidden onclick="startOfflineLibrary()">Open Offline Library</button>
+          </div>
+          <p id="library-sync-status" role="status" aria-live="polite"></p>
+          <details class="settings-disclosure settings-inset">
+            <summary>Device &amp; Recovery Options</summary>
+            <p>Safari, Home Screen shortcuts, and the iOS app keep separate copies.</p>
+            <div class="account-actions">
+              <button class="account-secondary" type="button" onclick="downloadDeviceLibraryBackup()">Download Device Backup</button>
+              <button class="account-secondary" type="button" onclick="downloadSyncSafetyCopy('device')">Download Last Device Safety Copy</button>
+              <button class="account-secondary" type="button" onclick="downloadSyncSafetyCopy('cloud')">Download Last Cloud Safety Copy</button>
+              <button class="account-secondary" type="button" onclick="window.location.reload()">Reload Cloud Library</button>
+              <button class="account-secondary" type="button" data-device-remove hidden onclick="removeDeviceLibrary()">Remove Device Copy</button>
+            </div>
+          </details>
         </section>
-        <section class="account-settings-section">
-          <strong>Settings</strong>
-          <p>Choose how ratings appear, adjust genre colors, and manage your book data.</p>
-          <div class="account-field-grid" style="margin-bottom:0.85rem">
-            <div>
-              <label for="account-rating-scale">Rating Scale</label>
-              <select id="account-rating-scale">
-                <option value="10">10-point scale</option>
-                <option value="5">5-point scale</option>
-              </select>
-            </div>
-            <div class="account-actions" style="align-items:flex-end;margin-top:0">
-              <button class="account-primary" type="button" onclick="saveRatingScaleSetting()">Save Rating Scale</button>
-            </div>
+        <details class="account-settings-section settings-disclosure">
+          <summary>Cloud Backup &amp; Restore</summary>
+          <p>Download a private JSON backup or restore one to the same account.</p>
+          <p id="library-cloud-timestamp" class="library-backup-date" aria-live="polite"></p>
+          <input id="library-backup-file" type="file" accept=".json,application/json" hidden onchange="importLibraryBackup(this.files?.[0])">
+          <div class="account-actions">
+            <button class="account-primary" type="button" onclick="exportLibraryBackup()">Download Library Backup</button>
+            <button class="account-secondary" type="button" onclick="document.getElementById('library-backup-file')?.click()">Restore From Backup</button>
           </div>
-          <label class="social-discoverable minimalist-setting" style="margin:.2rem 0 .9rem;text-transform:none">
-            <input id="account-minimalist-mode" type="checkbox" onchange="saveMinimalistModeSetting(this.checked)">
-            <span><strong style="font-family:inherit;font-size:.86rem">Minimalist Mode</strong>Hide Social, Club Hub, Statistics Lab, and Picker from navigation.</span>
-          </label>
-          <div id="genre-color-settings" class="genre-color-grid"></div>
-          <div class="account-actions" style="margin-top:0.7rem">
-            <button class="account-primary" type="button" onclick="saveGenreColorSettings()">Save Colors</button>
-            <button class="account-secondary" type="button" onclick="resetGenreColorSettings()">Reset Colors</button>
-          </div>
+        </details>
+        <details class="account-settings-section settings-disclosure">
+          <summary>CSV &amp; Library Reports</summary>
           <input id="account-csv-file" type="file" accept=".csv,text/csv" hidden onchange="importLibraryCSV(this.files?.[0])">
           <div class="account-actions" style="margin-top:0.85rem">
             <button class="account-primary" type="button" onclick="document.getElementById('account-csv-file')?.click()">Import CSV</button>
@@ -6297,42 +6371,23 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
             <button class="account-secondary" type="button" onclick="exportLibraryCSV()">Export CSV</button>
             <button class="account-secondary" type="button" onclick="openMissingPageCountReport()">Missing Page Report</button>
           </div>
-        </section>
-        <section class="account-settings-section library-backup-section">
-          <strong>Library Backup</strong>
-          <p>To sync offline edits, return to sign in, connect to the same account, and review the device and cloud copies here. Sync runs only when you choose a direction.</p>
-          <div class="account-actions">
-            <button class="account-primary" type="button" data-device-sync onclick="reviewLibrarySync()">Review Device And Cloud Sync</button>
-            <button class="account-secondary" type="button" onclick="window.location.reload()">Reload Cloud Library</button>
-            <button class="account-secondary" type="button" onclick="downloadSyncSafetyCopy('device')">Download Last Device Safety Copy</button>
-            <button class="account-secondary" type="button" onclick="downloadSyncSafetyCopy('cloud')">Download Last Cloud Safety Copy</button>
-          </div>
-          <p id="library-sync-status" role="status" aria-live="polite"></p>
-          <p>Save a private offline library in this browser or app. Anyone using this device can open it without signing in. Safari, Home Screen shortcuts, and the iOS app keep separate copies. Covers may require a connection.</p>
-          <div class="account-actions">
-            <button class="account-primary" type="button" data-device-save onclick="saveDeviceLibrary()">Save Library On This Device</button>
-            <button class="account-secondary" type="button" data-offline-launch hidden onclick="startOfflineLibrary()">Open Offline Library</button>
-            <button class="account-secondary" type="button" data-device-remove hidden onclick="removeDeviceLibrary()">Remove Device Copy</button>
-            <button class="account-secondary" type="button" onclick="downloadDeviceLibraryBackup()">Download Device Backup</button>
-          </div>
-          <p>Save a dated copy of your library to this device, then use it to restore library records to this same account. Backups are private JSON files.</p>
-          <p id="library-cloud-timestamp" class="library-backup-date" aria-live="polite"></p>
-          <input id="library-backup-file" type="file" accept=".json,application/json" hidden onchange="importLibraryBackup(this.files?.[0])">
-          <div class="account-actions" style="margin-top:0">
-            <button class="account-primary" type="button" onclick="exportLibraryBackup()">Download Library Backup</button>
-            <button class="account-secondary" type="button" onclick="document.getElementById('library-backup-file')?.click()">Restore From Backup</button>
-          </div>
-        </section>
-        <section class="account-settings-section import-box">
-          <strong>Move the original Google Sheet library</strong>
+        </details>
+        <details class="account-settings-section settings-disclosure import-box">
+          <summary>Import an Older Google Sheet</summary>
           <p id="import-library-description">This can import your old Google Sheet into Supabase. Normal app loading now uses Supabase.</p>
           <div class="account-actions" style="margin-top:0">
             <button class="account-primary" id="import-library-button" type="button" onclick="importCurrentLibrary()">Import This Library</button>
           </div>
-        </section>
-        <div class="account-actions">
-          <button class="account-secondary" type="button" onclick="signOutAccount()">Sign Out</button>
-        </div>
+        </details>
+        <details class="account-settings-section settings-disclosure admin-site-update" id="admin-site-update" hidden>
+          <summary>Site Administration</summary>
+          <p>Currently loaded version: <code id="admin-current-site-version"></code></p>
+          <div class="account-actions" style="margin-top:0">
+            <button class="account-secondary" id="admin-site-update-button" type="button" onclick="checkForSiteUpdate(this)">Check for Updates</button>
+            <button class="account-secondary" id="admin-users-button" type="button" onclick="openAdminUserList()" style="display:none">View Users</button>
+            <span class="admin-site-update-status" id="admin-site-update-status" aria-live="polite"></span>
+          </div>
+        </details>
       </div>
     </div>
     <div id="account-guest" style="display:none">
@@ -6439,7 +6494,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.15.8';
+const SITE_VERSION = '2026.12.16.1';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -7294,6 +7349,29 @@ function updateSiteTitle() {
   document.title = title;
 }
 
+function setAccountSettingsTab(name, focus=false) {
+  const selected = document.getElementById(`settings-tab-${name}`);
+  if (!selected) return;
+  document.querySelectorAll('.settings-tabs [role="tab"]').forEach(tab => {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+  });
+  document.querySelector('.account-dialog').scrollTop = 0;
+  if (focus) selected.focus();
+}
+
+function handleAccountSettingsTabs(event) {
+  const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  const next = {ArrowLeft:(index+tabs.length-1)%tabs.length, ArrowRight:(index+1)%tabs.length, Home:0, End:tabs.length-1}[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  setAccountSettingsTab(tabs[next].id.slice('settings-tab-'.length),true);
+}
+
 function updateAccountUI() {
   if (offlineMode) queueMicrotask(() => renderDeviceLibraryStatus());
   updateSiteVersionUI();
@@ -7311,6 +7389,7 @@ function updateAccountUI() {
   if (privateQuickCheckButton) privateQuickCheckButton.style.display = isSiteAdmin() ? 'grid' : 'none';
   if (adminUsersButton) adminUsersButton.style.display = isSiteAdmin() ? 'inline-flex' : 'none';
   if (accountDialog) accountDialog.classList.toggle('account-wide', signedIn);
+  if (accountDialog) accountDialog.setAttribute('aria-labelledby', signedIn ? 'settings-title' : 'account-title');
   if (accountButton) {
     accountButton.textContent = '⚙';
     accountButton.title = guestMode ? 'Guest settings' : (signedIn ? 'Account settings' : 'Sign in');
@@ -7933,7 +8012,8 @@ function renderDeviceLibraryStatus(message='') {
   document.querySelectorAll('[data-device-library-status]').forEach(label => {
     label.textContent = message || (available
       ? `Device library saved ${formatLibraryCopyDate(deviceLibrary.createdAt)} (${deviceLibrary.tables.books.filter(book => !book.deleted_at).length} books). ${deviceLibrary.localDirty ? `Local edits last saved ${formatLibraryCopyDate(deviceLibrary.localUpdatedAt)}. Changes have not been synced to the cloud.` : (sameAccount ? 'Available offline.' : 'Saved for another account.')}`
-      : 'No offline library saved on this device. Sign in and use Save Library On This Device in Settings.');
+      : (label.closest('#account-signed-in') ? 'No offline copy saved on this device.'
+        : 'No offline library saved on this device. Sign in and use Save Library On This Device in Settings.'));
   });
   document.getElementById('account-offline').hidden = !offlineMode;
   if (offlineMode) {
