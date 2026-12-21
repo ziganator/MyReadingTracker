@@ -6169,20 +6169,15 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     .quick-check-questions label { justify-content:flex-start; }
   }
 
-  .reading-recap-entry {
-    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.8rem;
-    padding:1rem 1.2rem; margin:0 0 1rem; border-radius:16px;
-    background:#302052; color:#fbf6ff;
-  }
-  .reading-recap-entry h3 { margin:0; color:inherit; font-size:1.15rem; }
-  .reading-recap-entry button, #reading-recap button, .recap-download {
+  .reading-recap-pill, #reading-recap button, .recap-download {
     border:1px solid transparent; border-radius:999px; padding:.58rem .95rem;
     background:#dcfca6; color:#231637; font:inherit; font-weight:700; cursor:pointer;
   }
+  .reading-recap-pill { min-height:44px; font-size:.86rem; }
+  .reading-recap-pill:hover { background:#c7b5ff; }
+  .reading-recap-pill:focus-visible { outline:2px solid #6854a0; outline-offset:2px; }
+  .stats-workspace > .reading-recap-pill { margin-bottom:.75rem; }
   .recap-download { text-decoration:none; }
-  .reading-recap-inline { margin:0 0 1rem; }
-  .reading-recap-inline summary { display:list-item; cursor:pointer; }
-  .reading-recap-inline[open] summary { margin-bottom:0; border-radius:16px 16px 0 0; }
   #reading-recap {
     width:min(34rem,calc(100% - 1.5rem)); max-height:calc(100% - 1.5rem);
     box-sizing:border-box; padding:0; border:1px solid #765c9e; border-radius:22px;
@@ -6190,7 +6185,6 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
   }
   #reading-recap::backdrop { background:#141023c9; }
   .recap-content { background:#251938; color:#fbf6ff; }
-  .reading-recap-inline .recap-content { border-radius:0 0 16px 16px; }
   .recap-toolbar {
     display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.6rem;
     padding:.8rem clamp(.7rem,4vw,1.2rem);
@@ -6572,7 +6566,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.16.7';
+const SITE_VERSION = '2026.12.16.8';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -6625,6 +6619,7 @@ let booksYearFilter = '';
 let booksPublicationYearFilter = '';
 let booksOwnedFilter = '';
 let booksFormatFilters = new Set();
+let booksSignedFilter = '';
 let booksSearchQuery = '';
 let booksBulkMode = false;
 let booksBulkSelection = new Set();
@@ -11843,61 +11838,43 @@ function resetStatsFilters() {
 }
 
 function readingRecapEntryHTML() {
-  return `<section class="reading-recap-entry"><h3>Your Year in Books</h3>
-    <button type="button" onclick="openReadingRecap()">View Reading Recap</button></section>`;
+  return '<button class="reading-recap-pill" type="button" aria-haspopup="dialog" onclick="openReadingRecap()">Year in Books</button>';
 }
 
 function readingRecapYear(book) {
   return Number(safeDate(book.end)?.slice(0, 4)) || readYearForBook(book);
 }
 
-function openReadingRecap() {
+function openReadingRecap(fixedYear=null) {
   const dialog=document.getElementById('reading-recap');
-  mountReadingRecap(dialog,{modal:true});
+  mountReadingRecap(dialog,fixedYear);
   if (!dialog.open) dialog.showModal();
-}
-
-function toggleReadingLogRecap(details) {
-  if (details.open && !details.hidden && !details.querySelector('.recap-content')) {
-    mountReadingRecap(details,{fixedYear:Number(details.dataset.year)});
-  }
 }
 
 function readingLogRecapYear(selection, today=new Date()) {
   const currentYear=today.getFullYear();
-  const year=selection==='all' ? currentYear : Number(selection);
-  if (!Number.isInteger(year) || year<1 || year>currentYear) return null;
-  if (year<currentYear || (today.getMonth()===11 && today.getDate()>=26)) return year;
-  return null;
+  if (selection==='all') return today.getMonth()===11 && today.getDate()>=26 ? currentYear : null;
+  const year=Number(selection);
+  return Number.isInteger(year) && year>0 && year<=currentYear ? year : null;
 }
 
 function updateReadingLogRecap() {
-  const details=document.getElementById('reading-log-recap');
-  if (!details) return;
+  const pill=document.getElementById('reading-log-recap');
+  if (!pill) return;
   const year=readingLogRecapYear(readingLogYear);
-  details.hidden=year===null;
-  const nextYear=year===null ? '' : String(year);
-  if (details.dataset.year===nextYear) return;
-  details.dataset.year=nextYear;
-  details.querySelector('.recap-content')?.remove();
-  if (year===null) {
-    details.open=false;
-    return;
-  }
-  details.querySelector('summary').textContent=`Your ${year} in Books`;
-  toggleReadingLogRecap(details);
+  pill.hidden=year===null;
+  if (year!==null) pill.setAttribute('aria-label',`Year in Books for ${year}`);
 }
 
-function mountReadingRecap(host,{modal=false,fixedYear=null}={}) {
-  host.querySelector('.recap-content')?.remove();
+function mountReadingRecap(host,fixedYear) {
   const content=document.createElement('div');
   content.className='recap-content';
   content.innerHTML=`<div class="recap-toolbar">
     ${fixedYear===null ? '<label>Year<select></select></label>' : ''}
     <a class="recap-download" hidden>Download Share Card</a>
-    ${modal ? '<button type="button" onclick="this.closest(\'dialog\').close()">Close</button>' : ''}
+    <button type="button" onclick="this.closest('dialog').close()">Close</button>
   </div><div class="recap-preview" aria-live="polite"></div>`;
-  host.append(content);
+  host.replaceChildren(content);
   const books=allCompletedReadingEntries();
   if (fixedYear!==null) {
     renderReadingRecap(content,books,fixedYear);
@@ -13348,11 +13325,10 @@ function buildLogDetail() {
           <option value="all" ${selectedYear === 'all' ? 'selected' : ''}>All Years</option>
           ${years.map(year => `<option value="${year}" ${Number(selectedYear) === year ? 'selected' : ''}>${year}</option>`).join('')}
         </select>
+        <button id="reading-log-recap" class="reading-recap-pill" type="button" aria-haspopup="dialog" hidden
+          onclick="openReadingRecap(readingLogRecapYear(readingLogYear))">Year in Books</button>
       </div>
     </div>
-    <details id="reading-log-recap" class="reading-recap-inline" hidden ontoggle="toggleReadingLogRecap(this)">
-      <summary class="reading-recap-entry">Your Year in Books</summary>
-    </details>
     <div id="log-content"></div>
   `;
   showYear(selectedYear);
@@ -13439,6 +13415,7 @@ function renderNativeLibraryOptions(section='home') {
         <label class="library-filter-field">Reading Year<input type="text" inputmode="numeric" maxlength="4" placeholder="YYYY" value="${esc(booksYearFilter)}" onchange="setNativeBooksFilter('reading-year',this.value)"></label>
         <label class="library-filter-field">Publication Year<input type="text" inputmode="numeric" maxlength="4" placeholder="YYYY" value="${esc(booksPublicationYearFilter)}" onchange="setNativeBooksFilter('publication-year',this.value)"></label>
         <label class="library-filter-field wide">Ownership<select onchange="setNativeBooksFilter('ownership',this.value)"><option value="">All Books</option><option value="owned" ${booksOwnedFilter === 'owned' ? 'selected' : ''}>Owned</option><option value="not-owned" ${booksOwnedFilter === 'not-owned' ? 'selected' : ''}>Not Owned</option></select></label>
+        <label class="library-filter-field wide">Signature${booksSignedFilterSelectHTML(true)}</label>
         <div class="library-filter-format"><span>Format</span><div class="library-filter-format-options">${formatOptions}</div></div>
         ${booksActiveFilterCount() ? '<button class="native-filter-clear" type="button" onclick="clearNativeBooksFilters()">Clear All Filters</button>' : ''}
       </div>
@@ -13466,6 +13443,7 @@ function setNativeBooksFilter(kind, value) {
   if (kind === 'reading-year') setBooksReadingYearFilter(value);
   if (kind === 'publication-year') setBooksPublicationYearFilter(value);
   if (kind === 'ownership') setBooksOwnershipFilter(value);
+  if (kind === 'signed') setBooksSignedFilter(value);
   renderNativeLibraryOptions('filters');
 }
 
@@ -16675,6 +16653,7 @@ function booksFilterMenuHTML(genres) {
           <option value="owned" ${booksOwnedFilter === 'owned' ? 'selected' : ''}>Owned</option>
           <option value="not-owned" ${booksOwnedFilter === 'not-owned' ? 'selected' : ''}>Not owned</option>
         </select></label>
+        <label class="library-filter-field wide">Signature${booksSignedFilterSelectHTML()}</label>
         <div class="library-filter-format"><span>Format</span><div class="library-filter-format-options">${formatOptions}</div></div>
       </div>
     </div>
@@ -16753,6 +16732,7 @@ function booksSidebarFilterHTML(genres, years) {
     ${booksSidebarSelect('Genre', `<select onchange="applyCascadeChoice('books','genre',this.value)">${genreOptions}</select>`)}
     ${booksSidebarSelect('Reading Year', `<select onchange="applyCascadeChoice('books','year',this.value)">${yearOptions}</select>`)}
     ${booksSidebarSelect('Ownership', `<select onchange="applyCascadeChoice('books','owned',this.value)">${ownedOptions}</select>`)}
+    ${booksSidebarSelect('Signature', booksSignedFilterSelectHTML())}
     ${booksFormatFilterHTML()}
   </div>`;
 }
@@ -16937,8 +16917,27 @@ function setBooksFormatFilter(value, selected) {
   updateBooksFilterMenuState();
 }
 
+const BOOKS_SIGNED_FILTERS = {
+  '':'Any Signature Status', any:'All Signed Books', Signed:'Signed Only', Personalized:'Personalized'
+};
+
+function booksSignedFilterSelectHTML(native=false) {
+  const options=Object.entries(BOOKS_SIGNED_FILTERS).map(([value,label])=>
+    `<option value="${value}" ${booksSignedFilter===value ? 'selected' : ''}>${label}</option>`
+  ).join('');
+  const change=native ? "setNativeBooksFilter('signed',this.value)" : 'setBooksSignedFilter(this.value)';
+  return `<select onchange="${change}">${options}</select>`;
+}
+
+function setBooksSignedFilter(value) {
+  booksSignedFilter = value;
+  booksPage = 1;
+  filterBooks();
+  updateBooksFilterMenuState();
+}
+
 function booksActiveFilterCount() {
-  return [booksGenreFilter, booksYearFilter, booksPublicationYearFilter, booksOwnedFilter]
+  return [booksGenreFilter, booksYearFilter, booksPublicationYearFilter, booksOwnedFilter, booksSignedFilter]
     .filter(Boolean).length + booksFormatFilters.size;
 }
 
@@ -16995,6 +16994,7 @@ function clearBooksFilters() {
   booksPublicationYearFilter = '';
   booksOwnedFilter = '';
   booksFormatFilters = new Set();
+  booksSignedFilter = '';
   booksPage = 1;
   buildBooks();
 }
@@ -17221,6 +17221,7 @@ function booksCriteriaText() {
   if (booksPublicationYearFilter) criteria.push(`Publication year: ${booksPublicationYearFilter}`);
   if (booksOwnedFilter === 'owned') criteria.push('Owned');
   if (booksOwnedFilter === 'not-owned') criteria.push('Not owned');
+  if (booksSignedFilter) criteria.push(BOOKS_SIGNED_FILTERS[booksSignedFilter]);
   if (booksFormatFilters.size) {
     const names = OWNED_FORMAT_FILTER_OPTIONS
       .filter(([value]) => booksFormatFilters.has(value))
@@ -19637,6 +19638,7 @@ function filterBooks() {
   const y = booksYearFilter;
   const publicationYear = booksPublicationYearFilter;
   const o = booksOwnedFilter;
+  const signed = booksSignedFilter;
   const formats = booksFormatFilters;
   const collection = normalizeBooksCollectionFilter();
   
@@ -19649,17 +19651,21 @@ function filterBooks() {
     if (publicationYear && publicationYearForBook(b) !== parseInt(publicationYear)) return false;
     if (o === 'owned' && !ownedValue(b.own)) return false;
     if (o === 'not-owned' && ownedValue(b.own)) return false;
+    if (signed) {
+      const status = normalizeSignedValue(b.signed);
+      if (signed === 'any' ? status !== 'Signed' && status !== 'Personalized' : status !== signed) return false;
+    }
     if (formats.size && !formats.has(bookFormatKey(b.format || 'Book'))) return false;
     return true;
   });
   
   const currentBook = currentReadingBook();
-  if (currentBook && !q && !g && !y && !publicationYear && !o && !formats.size && collection?.slug === 'all-books') {
+  if (currentBook && !q && !g && !y && !publicationYear && !o && !signed && !formats.size && collection?.slug === 'all-books') {
     filtered = filtered.filter(book => book.title !== currentBook.title);
     filtered.unshift({...currentBook, _currentlyReading: true});
   }
   filtered = sortedBooks(filtered);
-  const signature = JSON.stringify({q, g, y, publicationYear, o, formats:[...formats].sort(), collection:collection?.id || '', sort:booksSortLevels, view:booksView});
+  const signature = JSON.stringify({q, g, y, publicationYear, o, signed, formats:[...formats].sort(), collection:collection?.id || '', sort:booksSortLevels, view:booksView});
   if (signature !== booksFilterSignature) {
     booksFilterSignature = signature;
     booksPage = 1;
