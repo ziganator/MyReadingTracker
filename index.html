@@ -3989,7 +3989,7 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
   }
   .collection-select summary::-webkit-details-marker { display: none; }
   .collection-select summary::after {
-    content: "v";
+    content: "⌄";
     color: var(--muted);
     font-size: 1rem;
   }
@@ -4026,6 +4026,21 @@ if (new URLSearchParams(window.location.search).get('quick-check') === '1') {
     width: 17px;
     height: 17px;
     margin: 0;
+  }
+  .collection-filter-options { display:grid; max-height:320px; overflow:auto; }
+  .book-editor-grid .collection-select { width:100%; max-width:none; min-width:0; }
+  .book-editor-grid .collection-select summary {
+    box-sizing:border-box; min-height:40px; border-color:rgba(65,105,225,.2);
+    border-radius:10px; font:400 .95rem 'DM Sans',ui-sans-serif,system-ui,sans-serif;
+    padding:.5rem .6rem;
+  }
+  .book-editor-grid .collection-select summary > span {
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .book-editor-grid .collection-select-menu { width:100%; box-sizing:border-box; }
+  .book-editor-grid .collection-select-option { min-height:40px; font:400 .9rem 'DM Sans',ui-sans-serif,system-ui,sans-serif; }
+  .book-editor-grid .collection-select-option input {
+    width:17px; height:17px; min-height:17px; flex:0 0 17px; padding:0;
   }
   .collection-select-manage {
     width: 100%;
@@ -6567,7 +6582,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.16.9';
+const SITE_VERSION = '2026.12.16.10';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -6614,7 +6629,7 @@ let booksSortField = 'author';
 let booksSortDirection = 'asc';
 let booksSortLevels = [{field:'author', direction:'asc'}];
 let booksSortCustomized = false;
-let booksStatusFilter = 'all';
+let booksCollectionFilters = ['all'];
 let booksGenreFilter = '';
 let booksYearFilter = '';
 let booksPublicationYearFilter = '';
@@ -8831,17 +8846,22 @@ function collectionBySlug(slug) {
   return libraryCollections.find(collection => collection.slug === slug);
 }
 
-function collectionForBooksFilter() {
-  return libraryCollections.find(collection => collection.id === booksStatusFilter)
-    || libraryCollections.find(collection => collection.slug === booksStatusFilter)
-    || collectionBySlug('all-books')
-    || null;
+function collectionsForBooksFilter() {
+  const selected=libraryCollections.filter(collection=>
+    booksCollectionFilters.includes(collection.id) || booksCollectionFilters.includes(collection.slug));
+  const all=collectionBySlug('all-books');
+  if (selected.some(collection=>collection.slug==='all-books') || !selected.length) return all ? [all] : [];
+  return selected;
 }
 
 function normalizeBooksCollectionFilter() {
-  const collection = collectionForBooksFilter();
-  if (collection && booksStatusFilter !== collection.id) booksStatusFilter = collection.id;
-  return collection;
+  const collections=collectionsForBooksFilter();
+  booksCollectionFilters=collections.length ? collections.map(collection=>collection.id) : ['all'];
+  return collections[0] || null;
+}
+
+function booksCollectionFilterLabel() {
+  return collectionsForBooksFilter().map(collection=>collection.name).join(', ') || 'All Books';
 }
 
 function explicitCollectionIdsForBook(book) {
@@ -8864,7 +8884,7 @@ async function loadCollections() {
     libraryCollections = SYSTEM_COLLECTIONS.map(([name, slug]) => ({
       id: `guest:${slug}`, name, slug, description: '', publication_year_from: null, publication_year_to: null, is_system: true
     }));
-    if (booksStatusFilter === 'all') booksStatusFilter = collectionBySlug('all-books')?.id || 'all';
+    normalizeBooksCollectionFilter();
     return;
   }
   try {
@@ -8908,7 +8928,7 @@ async function loadCollections() {
     libraryCollections = collections.map(collection =>
       collection.slug === 'on-hold' ? {...collection, name: 'Paused'} : collection
     );
-    if (booksStatusFilter === 'all') booksStatusFilter = collectionBySlug('all-books')?.id || 'all';
+    normalizeBooksCollectionFilter();
     const memberships = await supabaseTableRequest('book_collections', {
       query: '?select=book_id,collection_id'
     });
@@ -8924,7 +8944,7 @@ async function loadCollections() {
     libraryCollections = SYSTEM_COLLECTIONS.map(([name, slug]) => ({
       id: `fallback:${slug}`, name, slug, description: '', publication_year_from: null, publication_year_to: null, is_system: true
     }));
-    if (booksStatusFilter === 'all') booksStatusFilter = collectionBySlug('all-books')?.id || 'all';
+    normalizeBooksCollectionFilter();
     bookCollectionMemberships = new Map();
   }
 }
@@ -13398,14 +13418,13 @@ function closeNativeLibraryOptions(event) {
 function renderNativeLibraryOptions(section='home') {
   const content = document.getElementById('native-library-options-content');
   if (!content) return;
-  const collection = collectionForBooksFilter();
   const selectedSort = `${booksSortLevels[0]?.field || 'author'}:${booksSortLevels[0]?.direction || 'asc'}`;
   const sortLabel = BOOKS_SORT_OPTIONS.find(([value]) => value === selectedSort)?.[1] || 'Author: A-Z';
   const viewLabels = {cards:'Cards', 'cover-minimal':'Covers', list:'List', 'list-minimal':'Minimal List', bookcase:'Bookcase'};
   if (section === 'home') {
     const filterCount = booksActiveFilterCount();
     content.innerHTML = nativeLibrarySheetHeader('Browse Library') + `<div class="native-library-menu">
-      <button type="button" onclick="renderNativeLibraryOptions('collections')"><strong>Collections</strong><small>${esc(collection?.name || 'All Books')}</small><b>›</b></button>
+      <button type="button" onclick="renderNativeLibraryOptions('collections')"><strong>Collections</strong><small>${esc(booksCollectionFilterLabel())}</small><b>›</b></button>
       <button type="button" onclick="renderNativeLibraryOptions('filters')"><strong>Filters${filterCount ? ` (${filterCount})` : ''}</strong><small>${filterCount ? 'Refine the books shown' : 'Genre, years, ownership, format'}</small><b>›</b></button>
       <button type="button" onclick="renderNativeLibraryOptions('sort')"><strong>Sort</strong><small>${esc(sortLabel)}</small><b>›</b></button>
       <button type="button" onclick="renderNativeLibraryOptions('view')"><strong>View</strong><small>${esc(viewLabels[booksView] || 'Cards')}</small><b>›</b></button>
@@ -13413,8 +13432,7 @@ function renderNativeLibraryOptions(section='home') {
     return;
   }
   if (section === 'collections') {
-    const choices = orderedBooksCollections().map(item => `<button type="button" class="native-library-choice ${item.id === collection?.id ? 'selected' : ''}" onclick="selectNativeBooksCollection(${jsArg(item.id)})">${esc(item.name)}</button>`).join('');
-    content.innerHTML = nativeLibrarySheetHeader('Collections', 'home') + `<div class="native-library-section"><p>Choose the part of your library to browse.</p>${choices}${guestMode ? '' : '<button type="button" class="native-library-choice" onclick="closeNativeLibraryOptions();openCollectionManager()">Manage Collections</button>'}</div>`;
+    content.innerHTML = nativeLibrarySheetHeader('Collections', 'home') + `<div class="native-library-section"><p>Show books from any selected collection.</p>${booksCollectionFilterOptionsHTML(true)}<button type="button" class="native-library-choice" onclick="closeNativeLibraryOptions()">Done</button>${guestMode ? '' : '<button type="button" class="native-library-choice" onclick="closeNativeLibraryOptions();openCollectionManager()">Manage Collections</button>'}</div>`;
     return;
   }
   if (section === 'filters') {
@@ -13441,13 +13459,6 @@ function renderNativeLibraryOptions(section='home') {
   }
   const views = [['cards','Cards'], ['cover-minimal','Covers'], ['list','List'], ['list-minimal','Minimal List'], ['bookcase','Bookcase']];
   content.innerHTML = nativeLibrarySheetHeader('View Books', 'home') + `<div class="native-library-section"><p>Choose how books are displayed.</p>${views.map(([value, label]) => `<button type="button" class="native-library-choice ${booksView === value ? 'selected' : ''}" onclick="selectNativeBooksView(${jsArg(value)})">${label}</button>`).join('')}</div>`;
-}
-
-function selectNativeBooksCollection(collectionId) {
-  booksStatusFilter = collectionId;
-  booksPage = 1;
-  closeNativeLibraryOptions();
-  buildBooks();
 }
 
 function setNativeBooksFilter(kind, value) {
@@ -16193,6 +16204,10 @@ async function insertBookRows(rows) {
 }
 
 async function patchBookRow(bookId, patch) {
+  const book=allLibraryBooks().find(item=>item.database_id===bookId);
+  if (libraryBookStatus(book || {})==='Wishlist' && patch.status==='TBR' && !Object.prototype.hasOwnProperty.call(patch,'owned')) {
+    patch={...patch,owned:true};
+  }
   try {
     return await supabaseTableRequest('books', {
       method: 'PATCH',
@@ -16716,12 +16731,8 @@ function booksFormatFilterHTML() {
 
 function booksCollectionSelectHTML() {
   if (guestMode) return '';
-  const selected = normalizeBooksCollectionFilter();
-  const options = libraryCollections.map(collection =>
-    `<option value="${esc(collection.id)}" ${collection.id === selected?.id ? 'selected' : ''}>${esc(collection.name)}</option>`
-  ).join('');
   return `<div class="books-collection-panel">
-    ${booksSidebarSelect('Collection', `<select onchange="selectBooksCollection(this.value)">${options}</select>`)}
+    ${booksCollectionFilterOptionsHTML()}
     <button class="picker-command secondary" type="button" onclick="openCollectionManager()">Manage Collections</button>
   </div>`;
 }
@@ -16782,19 +16793,48 @@ function orderedBooksCollections() {
 
 function booksCollectionMenuHTML() {
   if (guestMode) return '';
-  const selected = normalizeBooksCollectionFilter();
-  const choices = orderedBooksCollections().map(collection => `
-    <button type="button" class="cascade-choice ${collection.id === selected?.id ? 'selected' : ''}"
-      onclick="selectBooksCollection(${jsArg(collection.id)},event)">${esc(collection.name)}</button>
-  `).join('');
+  const selected=collectionsForBooksFilter();
+  const shortcut=selected.length===1 ? selected[0] : null;
   return `<div class="cascade-menu books-collection-menu" id="books-collection-cascade-menu">
-    <button type="button" class="cascade-menu-toggle" onclick="toggleCascadeMenu('books-collection',event)">Collections</button>
+    <button type="button" class="cascade-menu-toggle" onclick="toggleCascadeMenu('books-collection',event)">Collections${selected[0]?.slug==='all-books' ? '' : ` (${selected.length})`}</button>
     <div class="cascade-menu-panel" onclick="event.stopPropagation()">
-      ${choices}
-      <button type="button" class="collection-select-manage" onclick="copyBooksCollectionShortcut(${jsArg(selected?.slug || 'all-books')},event)">Copy Shortcut for ${esc(selected?.name || 'All Books')}</button>
+      ${booksCollectionFilterOptionsHTML()}
+      ${shortcut ? `<button type="button" class="collection-select-manage" onclick="copyBooksCollectionShortcut(${jsArg(shortcut.slug)},event)">Copy Shortcut for ${esc(shortcut.name)}</button>` : ''}
       <button type="button" class="collection-select-manage" onclick="closeCascadeMenus();openCollectionManager()">Manage collections</button>
     </div>
   </div>`;
+}
+
+function booksCollectionFilterOptionsHTML(native=false) {
+  normalizeBooksCollectionFilter();
+  return `<div class="collection-filter-options">${orderedBooksCollections().map(collection=>
+    `<label class="collection-select-option">
+      <input type="checkbox" value="${esc(collection.id)}" ${booksCollectionFilters.includes(collection.id) ? 'checked' : ''}
+        onchange="toggleBooksCollection(this.value,this.checked,${native})">
+      <span>${esc(collection.name)}</span>
+    </label>`).join('')}</div>`;
+}
+
+function toggleBooksCollection(id, checked, native=false) {
+  const collection=libraryCollections.find(item=>item.id===id);
+  if (!collection) return;
+  const menu=document.getElementById('books-collection-cascade-menu');
+  const wasOpen=menu?.classList.contains('open');
+  if (collection.slug==='all-books') booksCollectionFilters=[id];
+  else {
+    const selected=collectionsForBooksFilter().filter(item=>item.slug!=='all-books').map(item=>item.id);
+    booksCollectionFilters=checked ? [...new Set([...selected,id])] : selected.filter(value=>value!==id);
+    normalizeBooksCollectionFilter();
+  }
+  booksPage=1;
+  buildBooks();
+  if (native) renderNativeLibraryOptions('collections');
+  else if (wasOpen) {
+    const refreshed=document.getElementById('books-collection-cascade-menu');
+    refreshed?.classList.add('open');
+    fitCascadeMenu(refreshed);
+    [...(refreshed?.querySelectorAll('input') || [])].find(input=>input.value===id)?.focus();
+  }
 }
 
 async function copyBooksCollectionShortcut(slug, event) {
@@ -16810,14 +16850,6 @@ async function copyBooksCollectionShortcut(slug, event) {
     closeCascadeMenus();
     showAppDialog('Collection Shortcut', `Copy this link into Safari, then choose Share → Add to Home Screen:<br><br><input readonly value="${esc(shortcut.toString())}" style="width:100%" onclick="this.select()">`, '<button class="account-primary" type="button" onclick="closeAppDialog()">Done</button>');
   }
-}
-
-function selectBooksCollection(collectionId, event) {
-  event?.stopPropagation();
-  booksStatusFilter = collectionId;
-  booksPage = 1;
-  closeCascadeMenus();
-  buildBooks();
 }
 
 function selectBooksSort(value, event) {
@@ -16865,7 +16897,7 @@ function cascadeMenuHTML(scope, groups, label='Sort &amp; Filter') {
 
 function applyCascadeChoice(scope, kind, value) {
   if (scope === 'books') {
-    if (kind === 'status') booksStatusFilter = value;
+    if (kind === 'status') booksCollectionFilters = [value];
     if (kind === 'genre') booksGenreFilter = value;
     if (kind === 'year') booksYearFilter = value;
     if (kind === 'owned') booksOwnedFilter = value;
@@ -17226,8 +17258,8 @@ function sortLevelLabel(level) {
 
 function booksCriteriaText() {
   const criteria = [];
-  const selectedCollection = collectionForBooksFilter();
-  if (selectedCollection && selectedCollection.slug !== 'all-books') criteria.push(`Collection: ${selectedCollection.name}`);
+  const selectedCollections = collectionsForBooksFilter();
+  if (selectedCollections.length && selectedCollections[0].slug !== 'all-books') criteria.push(`Collections: ${booksCollectionFilterLabel()}`);
   if (booksGenreFilter) criteria.push(`Genre: ${booksGenreFilter}`);
   if (booksYearFilter) criteria.push(`Reading year: ${booksYearFilter}`);
   if (booksPublicationYearFilter) criteria.push(`Publication year: ${booksPublicationYearFilter}`);
@@ -18443,7 +18475,8 @@ async function saveBookDetailStatus(bookKey='', source='') {
       }
     }
     await syncSeriesStatusForBook(status, book.series_id, book.series);
-    const updatedBook = {...book, status, start: started, end: finished, rating, times_read: nextTimesRead};
+    const updatedBook = {...book, status, start: started, end: finished, rating, times_read: nextTimesRead,
+      ...(libraryBookStatus(book)==='Wishlist' && status==='TBR' ? {own:'Yes'} : {})};
     let messageText = 'Status saved.';
     if (shareUpdate) {
       try {
@@ -18983,6 +19016,14 @@ function selectBookEditorEdition(index) {
   );
 }
 
+function updateBookEditorStatusDefaults() {
+  const status=document.getElementById('book-editor-status');
+  const owned=document.getElementById('book-editor-owned');
+  if (status?.dataset.lastStatus==='Wishlist' && status.value==='TBR' && owned) owned.checked=true;
+  if (status) status.dataset.lastStatus=status.value;
+  updatePausedPageControls();
+}
+
 function openBookEditor(title, source='', key='') {
   if ((guestMode && !offlineMode)) return;
   const book = localBookByTitle(title, key);
@@ -19030,7 +19071,7 @@ function openBookEditor(title, source='', key='') {
         <div class="book-editor-field"><label for="book-editor-genre">Genre</label><input id="book-editor-genre" value="${esc(book.genre || '')}" list="book-genre-suggestions" autocomplete="off" onfocus="refreshGenreSuggestions(this)" oninput="refreshGenreSuggestions(this)"></div>
         <div class="book-editor-field"><label for="book-editor-type">Type</label><select id="book-editor-type" onchange="updateShortStoryFullBookControls()">${bookTypeOptionsHTML(bookWorkTypeForBook(book) || 'Novel')}</select></div>
         <div class="book-editor-field"><label for="book-editor-format">Format</label><select id="book-editor-format" onchange="updateShortStoryFullBookControls()">${bookFormatOptionsHTML(book.format || 'Book')}</select></div>
-        <div class="book-editor-field"><label for="book-editor-status">Status</label><select id="book-editor-status" onchange="updatePausedPageControls()">
+        <div class="book-editor-field"><label for="book-editor-status">Status</label><select id="book-editor-status" data-last-status="${esc(readStatus)}" onchange="updateBookEditorStatusDefaults()">
           ${['TBR','Wishlist','Currently Reading','Read','DNF','Paused'].map(status =>
             `<option value="${status}" ${readStatus===status?'selected':''}>${status}</option>`
           ).join('')}
@@ -19327,6 +19368,7 @@ async function saveBookEditor(originalTitle, source='', key='') {
     if (changedText(updated.paused_on, comparisonBook.paused_on)) bookPatch.paused_on = updated.paused_on || null;
     if (changedText(updated.resumed_on, comparisonBook.resumed_on)) bookPatch.resumed_on = updated.resumed_on || null;
     if (ownedValue(updated.own) !== ownedValue(comparisonBook.own)) bookPatch.owned = ownedValue(updated.own);
+    if (libraryBookStatus(original)==='Wishlist' && statusValue==='TBR') bookPatch.owned=ownedValue(updated.own);
     if (changedText(updated.thoughts, comparisonBook.thoughts)) bookPatch.notes = updated.thoughts || null;
     if (updated.synopsis !== (comparisonBook.synopsis || '')) bookPatch.synopsis = updated.synopsis || null;
     if (updated.signed !== (comparisonBook.signed || '')) bookPatch.signed = updated.signed || null;
@@ -19601,7 +19643,9 @@ async function updateBookStatus(title, status) {
 
   const identity = bookIdentity(book);
   const shouldDefaultTimesRead = isReadStatusValue(status) && !hasTimesReadValue(book.times_read);
+  const shouldDefaultOwned = libraryBookStatus(book)==='Wishlist' && status==='TBR';
   book.status = status;
+  if (shouldDefaultOwned) book.own='Yes';
   if (shouldDefaultTimesRead) book.times_read = 1;
   if (isDNFStatusValue(status)) book.rating = 'DNF';
   DATA.books = DATA.books.filter(item => bookIdentity(item) !== identity);
@@ -19618,14 +19662,10 @@ async function updateBookStatus(title, status) {
 
   try {
     if (book.database_id) {
-      await supabaseTableRequest('books', {
-        method: 'PATCH',
-        query: `?id=eq.${encodeURIComponent(book.database_id)}`,
-        body: {
+      await patchBookRow(book.database_id, {
           status,
+          ...(shouldDefaultOwned ? {owned:true} : {}),
           ...(shouldDefaultTimesRead ? {times_read: 1} : {})
-        },
-        prefer: 'return=minimal'
       });
       await syncSeriesStatusForBook(status, book.series_id, book.series);
       rebuildSeriesFromLibraryBooks();
@@ -19653,11 +19693,12 @@ function filterBooks() {
   const signed = booksSignedFilter;
   const formats = booksFormatFilters;
   const collection = normalizeBooksCollectionFilter();
+  const collections = collectionsForBooksFilter();
   
   const libraryBooks = allLibraryBooks();
   let filtered = libraryBooks.filter(b => {
     if (q && !`${b.title} ${b.author_full||''} ${b.series||''}`.toLowerCase().includes(q)) return false;
-    if (collection && !bookBelongsToCollection(b, collection)) return false;
+    if (collections.length && !collections.some(item=>bookBelongsToCollection(b,item))) return false;
     if (g && b.genre !== g) return false;
     if (y && Math.floor(b.year_read) !== parseInt(y)) return false;
     if (publicationYear && publicationYearForBook(b) !== parseInt(publicationYear)) return false;
@@ -19677,7 +19718,7 @@ function filterBooks() {
     filtered.unshift({...currentBook, _currentlyReading: true});
   }
   filtered = sortedBooks(filtered);
-  const signature = JSON.stringify({q, g, y, publicationYear, o, signed, formats:[...formats].sort(), collection:collection?.id || '', sort:booksSortLevels, view:booksView});
+  const signature = JSON.stringify({q, g, y, publicationYear, o, signed, formats:[...formats].sort(), collections:collections.map(item=>item.id).sort(), sort:booksSortLevels, view:booksView});
   if (signature !== booksFilterSignature) {
     booksFilterSignature = signature;
     booksPage = 1;
@@ -23445,7 +23486,7 @@ async function startTracker() {
   await loadCollections();
   const requestedCollectionSlug = new URLSearchParams(window.location.search).get('collection');
   const requestedCollection = requestedCollectionSlug ? libraryCollections.find(collection => collection.slug === requestedCollectionSlug) : null;
-  if (requestedCollection) booksStatusFilter = requestedCollection.id;
+  if (requestedCollection) booksCollectionFilters = [requestedCollection.id];
   await loadBookClubs();
   await loadSocialData();
   rebuildReadYearBuckets();
