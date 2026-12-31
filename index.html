@@ -6582,7 +6582,7 @@ const SUPABASE_SESSION_COOKIE = 'reading_tracker_session';
 const SESSION_DB_NAME = 'reading-tracker-auth';
 const SESSION_DB_STORE = 'sessions';
 const GUEST_SESSION_KEY = 'reading-tracker-guest-mode';
-const SITE_VERSION = '2026.12.16.12';
+const SITE_VERSION = '2026.12.16.13';
 const SITE_ADMIN_EMAILS = ['ziganator@gmail.com'];
 const LIBRARY_BACKUP_FORMAT = 'my-reading-tracker-library-backup';
 const LIBRARY_CLOUD_LOADED_AT_KEY = 'reading-tracker-cloud-library-loaded-at';
@@ -12349,10 +12349,6 @@ function readingSessionEntries() {
   });
 }
 
-function readingGoalEligibleEntry(entry) {
-  return !isShortStoryCollection(entry) || usesFullBookPageCount(entry);
-}
-
 function allCompletedReadingEntries() {
   const entries = [];
   allLibraryBooks().forEach(book => {
@@ -12360,9 +12356,9 @@ function allCompletedReadingEntries() {
     if (sessions.length) {
       sessions.forEach((session, index) => {
         const entry = readingSessionEntry(book, session, index, index === sessions.length - 1);
-        if (libraryBookStatus(entry) === 'Read' && readingGoalEligibleEntry(entry)) entries.push(entry);
+        if (libraryBookStatus(entry) === 'Read') entries.push(entry);
       });
-    } else if (libraryBookStatus(book) === 'Read' && readingGoalEligibleEntry(book)) {
+    } else if (libraryBookStatus(book) === 'Read') {
       entries.push(book);
     }
   });
